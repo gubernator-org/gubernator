@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
@@ -15,6 +16,15 @@ import (
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 )
+
+// MultiHostNodeID is the sentinel stored in Stack.NodeID for stacks whose
+// services are distributed across several nodes instead of pinned to one.
+const MultiHostNodeID = "multi-host"
+
+// reconcileMu serializes the read-count-schedule sequence of the reconciler so
+// the watchdog ticker and the REST handlers cannot both schedule the same
+// missing replicas.
+var reconcileMu sync.Mutex
 
 // StartSelfHealingWatchdog periodically reconciles all services across cluster nodes.
 // If a container dies, fails to start, or has fewer active replicas than desired,
@@ -48,6 +58,9 @@ func StartSelfHealingWatchdog(ctx context.Context) {
 // ReconcileClusterServices scans all active stacks, enforces desired replica counts,
 // schedules missing tasks, and purges all dead, duplicate, and orphan containers.
 func ReconcileClusterServices() (prunedCount int, rescheduledCount int) {
+	reconcileMu.Lock()
+	defer reconcileMu.Unlock()
+
 	var stacks []db.Stack
 	if err := db.DB.Find(&stacks).Error; err != nil {
 		return 0, 0
@@ -189,6 +202,9 @@ func reconcileSystemStacks(rescheduledCount *int) {
 // ReconcileSingleStack reconciles a specific stack by ID or name,
 // aligning container counts with desired replicas and purging dead/stale instances.
 func ReconcileSingleStack(stackID string) (prunedCount int, rescheduledCount int, err error) {
+	reconcileMu.Lock()
+	defer reconcileMu.Unlock()
+
 	var stack db.Stack
 	if err := db.DB.Where("id = ? OR name = ?", stackID, stackID).First(&stack).Error; err != nil {
 		return 0, 0, fmt.Errorf("stack not found: %s", stackID)
@@ -339,7 +355,17 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 			missing := desired - len(runningTasks)
 			slog.Info("reconciler: repairing degraded service", "stack", stack.Name, "service", svc.Name, "running", len(runningTasks), "desired", desired, "missing", missing)
 			targetHost := stack.NodeID
-			if targetHost != "" {
+			spread := false
+			if stack.NodeID == MultiHostNodeID {
+				// Multi-host stacks have no single home node: let the scheduler pick per
+				// service (honouring its constraints) and never persist a node_id, otherwise
+				// the stack would collapse onto one host. Mirror the deploy-time rule that
+				// more than one replica means spread. An explicit spread directive on a
+				// single-replica service needs no separate check: with one missing replica
+				// and none active there is nothing to keep apart from.
+				targetHost = "auto"
+				spread = desired > 1
+			} else if targetHost != "" {
 				var targetCheck db.Node
 				if err := db.DB.First(&targetCheck, "id = ?", targetHost).Error; err != nil || (targetCheck.Status != "active" && targetCheck.Status != "ready") {
 					// Host is unreachable or down! Re-evaluate optimal host for stack
@@ -350,9 +376,11 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 					}
 				}
 			}
+			assigned := make(map[string]int)
 			for i := 0; i < missing; i++ {
-				newTask := ScheduleSingleReplica(&svc, targetHost)
-				if newTask != nil {
+				newTask := ScheduleSingleReplicaWithSpread(&svc, targetHost, spread, assigned)
+				// A "none" task is the dead placeholder left when no node fits the constraints.
+				if newTask != nil && newTask.NodeID != "none" {
 					rescheduledCount++
 				}
 			}

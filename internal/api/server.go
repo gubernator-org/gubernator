@@ -493,24 +493,35 @@ func startWatchtowers(ctx context.Context) {
 		db.DB.Model(&db.Task{}).Count(&taskCount)
 		telemetry.TotalTasks.Set(float64(taskCount))
 
-		// Mark nodes as 'down' if no heartbeat in 45 seconds (allows for temporary network jitter or image pulls)
-		threshold := time.Now().Add(-45 * time.Second)
-		db.DB.Model(&db.Node{}).
-			Where("role = ?", "worker").
-			Where("updated_at < ?", threshold).
-			Where("status = ?", "active").
-			Updates(map[string]interface{}{"status": "down"})
-
-		// Also mark tasks of down nodes as dead (all tasks, not just core services)
-		var downNodes []db.Node
-		db.DB.Where("role = ? AND status = ?", "worker", "down").Find(&downNodes)
-		for _, dn := range downNodes {
-			db.DB.Model(&db.Task{}).Where("node_id = ?", dn.ID).Updates(map[string]interface{}{"status": "dead"})
-		}
+		sweepStaleWorkers(time.Now())
 
 		// Garbage collect application tasks that have been 'dead' for more than 2 minutes (preserve system tasks)
 		taskGCThreshold := time.Now().Add(-2 * time.Minute)
 		db.DB.Where("status = ? AND updated_at < ? AND id NOT LIKE 'core-task-%' AND id NOT LIKE 'sre-task-%'", "dead", taskGCThreshold).Delete(&db.Task{})
+	}
+}
+
+// sweepStaleWorkers marks active workers without a heartbeat for 45 seconds as 'down'
+// (allows for temporary network jitter or image pulls), then marks the running, pending,
+// pulling and starting tasks of every down worker as dead. Stopped and paused tasks are
+// left alone so the reconciler keeps deliberately stopped stacks stopped, and rows that
+// are already dead are not rewritten every tick.
+func sweepStaleWorkers(now time.Time) {
+	threshold := now.Add(-45 * time.Second)
+	if err := db.DB.Model(&db.Node{}).
+		Where("role = ?", "worker").
+		Where("updated_at < ?", threshold).
+		Where("status = ?", "active").
+		Updates(map[string]interface{}{"status": "down"}).Error; err != nil {
+		slog.Error("watchtower: failed to mark stale workers down", "err", err)
+	}
+
+	downWorkers := db.DB.Model(&db.Node{}).Select("id").Where("role = ? AND status = ?", "worker", "down")
+	activeStates := []string{"running", "pending", "pulling", "starting"}
+	if err := db.DB.Model(&db.Task{}).
+		Where("node_id IN (?) AND status IN ?", downWorkers, activeStates).
+		Updates(map[string]interface{}{"status": "dead", "error": "Node unreachable (missed heartbeats)"}).Error; err != nil {
+		slog.Error("watchtower: failed to mark tasks of down workers dead", "err", err)
 	}
 }
 
