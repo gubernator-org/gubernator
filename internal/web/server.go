@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -31,6 +32,7 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/audit"
@@ -2095,28 +2097,62 @@ func deployStackHandler(c *gin.Context) {
 		}
 	}
 
-	// Clean up existing stack with the same name if redeploying
-	var existing db.Stack
-	if err := db.DB.First(&existing, "name = ?", stackName).Error; err == nil {
-		var oldServices []db.Service
-		db.DB.Where("stack_id = ?", existing.ID).Find(&oldServices)
-		for _, s := range oldServices {
-			db.DB.Where("service_id = ?", s.ID).Delete(&db.Task{})
-		}
-		db.DB.Where("stack_id = ?", existing.ID).Delete(&db.Service{})
-		db.DB.Where("id = ?", existing.ID).Delete(&db.Stack{})
-	}
-
 	var allStackConstraints []string
 	for _, srvDef := range compose.Services {
 		allStackConstraints = append(allStackConstraints, srvDef.Deploy.Placement.Constraints...)
 	}
 
-	selectedNode, err := webSelectOptimalNodeForStack(allStackConstraints, req.TargetNode)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
+	var existing db.Stack
+	hasExisting := false
+	if err := db.DB.First(&existing, "name = ?", stackName).Error; err == nil {
+		hasExisting = true
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to look up existing stack: %v", err)})
 		return
 	}
+
+	// Keep a redeployed stack on its current node while it is still eligible. The
+	// old rows still count towards that node's load, so a fresh selection would
+	// otherwise make the stack drift between nodes on every redeploy.
+	var selectedNode *db.Node
+	var err error
+	if hasExisting && (req.TargetNode == "" || req.TargetNode == "auto") &&
+		existing.NodeID != "" && existing.NodeID != "multi-host" {
+		sticky := append(append([]string{}, allStackConstraints...), "node.hostname == "+existing.NodeID)
+		if n, stickyErr := webSelectOptimalNodeForStack(sticky, "auto"); stickyErr == nil {
+			selectedNode = n
+			slog.Info("redeploy keeps stack on its current node", "stack", stackName, "node_id", n.ID)
+		} else {
+			slog.Info("sticky placement skipped", "stack", stackName, "node_id", existing.NodeID, "error", stickyErr)
+		}
+	}
+	if selectedNode == nil {
+		selectedNode, err = webSelectOptimalNodeForStack(allStackConstraints, req.TargetNode)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
+			return
+		}
+	}
+
+	// The node was chosen above, so the running stack can now be torn down safely.
+	// Stop the old containers while their rows still exist and before the new
+	// services are committed, so the watchdog cannot repair the empty new services
+	// with replicas of its own.
+	var oldTasks []db.Task
+	stoppedTasks := map[string]bool{}
+	if hasExisting {
+		if err := db.DB.Joins("JOIN services ON services.id = tasks.service_id").
+			Where("services.stack_id = ?", existing.ID).
+			Find(&oldTasks).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to load existing tasks: %v", err)})
+			return
+		}
+		for _, task := range oldTasks {
+			stopOldTaskContainer(task)
+			stoppedTasks[task.ID] = true
+		}
+	}
+	var lateTasks []db.Task
 
 	stackID := uuid.New().String()
 	stack := db.Stack{
@@ -2125,8 +2161,8 @@ func deployStackHandler(c *gin.Context) {
 		RawComposeFile: composeRaw,
 		NodeID:         selectedNode.ID,
 	}
-	db.DB.Create(&stack)
 
+	var newServices []db.Service
 	for srvName, srvDef := range compose.Services {
 		replicas := srvDef.Deploy.Replicas
 		if replicas == 0 {
@@ -2153,8 +2189,73 @@ func deployStackHandler(c *gin.Context) {
 			Volumes:         srvDef.Volumes,
 			Command:         string(srvDef.Command),
 		}
-		db.DB.Create(&service)
-		webScheduleService(&service, selectedNode.ID)
+		newServices = append(newServices, service)
+	}
+
+	txErr := db.DB.Transaction(func(tx *gorm.DB) error {
+		if hasExisting {
+			// Write first: a read-then-write upgrade in a deferred transaction gets
+			// SQLITE_BUSY without the busy timeout, so take the write lock up front.
+			res := tx.Where("id = ?", existing.ID).Delete(&db.Stack{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return fmt.Errorf("stack %q was modified concurrently, retry", stackName)
+			}
+			var oldServices []db.Service
+			if err := tx.Where("stack_id = ?", existing.ID).Find(&oldServices).Error; err != nil {
+				return err
+			}
+			// Tasks created after the snapshot (e.g. by the watchdog) are deleted
+			// below too, so remember them to stop their containers after commit.
+			for _, s := range oldServices {
+				var current []db.Task
+				if err := tx.Where("service_id = ?", s.ID).Find(&current).Error; err != nil {
+					return err
+				}
+				for _, t := range current {
+					if !stoppedTasks[t.ID] {
+						lateTasks = append(lateTasks, t)
+					}
+				}
+				if err := tx.Where("service_id = ?", s.ID).Delete(&db.Task{}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("stack_id = ?", existing.ID).Delete(&db.Service{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(&stack).Error; err != nil {
+			return err
+		}
+		for i := range newServices {
+			if err := tx.Create(&newServices[i]).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if txErr != nil {
+		msg := fmt.Sprintf("Failed to save stack: %v", txErr)
+		if hasExisting {
+			msg += " (previous containers were already stopped; start or redeploy the stack to restore them)"
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": msg})
+		return
+	}
+
+	// Schedule after commit: the schedulers use the global db.DB handle.
+	for i := range newServices {
+		webScheduleService(&newServices[i], selectedNode.ID)
+	}
+
+	// The rows are gone, so stopContainerByName can no longer resolve their node.
+	// Stop late tasks only after scheduling: while the new services have no tasks
+	// the watchdog fills them in, so slow stops here would widen that window.
+	for _, task := range lateTasks {
+		stopOldTaskContainer(task)
 	}
 
 	_ = slo.SyncSLORulesToPrometheus(db.DB)
@@ -2172,6 +2273,20 @@ func deployStackHandler(c *gin.Context) {
 		resp["compose"] = composeRaw
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// stopOldTaskContainer removes a task's container on the node recorded in the task.
+// Tasks that never got a container name fall back to the "gbnt-<id>" name used by the executor.
+func stopOldTaskContainer(task db.Task) {
+	name := task.ContainerName
+	if name == "" {
+		name = "gbnt-" + task.ID
+	}
+	if task.NodeID != "" {
+		_ = docker.RemoveContainerOnNode(task.NodeID, name)
+	} else {
+		stopContainerByName(name)
+	}
 }
 
 func saveStackHandler(c *gin.Context) {
