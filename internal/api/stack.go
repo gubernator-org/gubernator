@@ -933,7 +933,7 @@ func DeployStackWithOptions(stackName string, composeRawInput string, targetNode
 	var stackNodeID string
 
 	if multiHost {
-		stackNodeID = "multi-host"
+		stackNodeID = MultiHostNodeID
 		slog.Info("scheduling stack in multi-host distributed mode", "stack", stackName)
 	} else {
 		// 1. Collect all constraints across all services to schedule the Stack as an atomic unit
