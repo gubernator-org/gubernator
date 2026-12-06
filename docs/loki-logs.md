@@ -115,6 +115,28 @@ GET /api/logs/export?container=gbnt-caddy&range=24h
 ```
 Downloads attachment `gubernator-logs-YYYYMMDD-HHMMSS.log`.
 
+### 5. Live Container Log Stream (WebSocket)
+```http
+GET /api/task/{task_id}/logs/stream?tail=200&timestamps=false
+Upgrade: websocket
+```
+Follows a task's container in real time (`docker logs -f`, or the same command over SSH for tasks on a remote Centurion), unlike the 3-second polling of Live Tail Mode. It sits behind the same authentication as `GET /api/task/{task_id}/logs`. Browsers cannot set an `Authorization` header on a WebSocket, so the dashboard relies on the `gbnt_session` cookie, exactly like the interactive shell.
+
+| Parameter | Description |
+|-----------|-------------|
+| `tail` | Initial lines to replay before following. Default `200`, clamped to `1..5000`. |
+| `timestamps` | `true` prefixes each line with the Docker timestamp. |
+
+Each text frame is JSON: `{"stream":"stdout|stderr|system","line":"..."}`. When the process ends the server sends `{"event":"eof"}` (or `{"event":"error","message":"..."}`) and closes the socket. Closing the socket from the client terminates the underlying process.
+
+A task that has no container yet receives a single `system` frame with its diagnostics and then a normal close, without an `eof` event. For tasks on remote Centurions the command runs through `ssh -tt`, which merges stderr into stdout, so every line is tagged `stdout`. A stream that reaches its maximum duration (1 hour) ends with `{"event":"timeout"}`; clients can simply reconnect.
+
+Operational notes:
+
+- Only same-origin handshakes are accepted (the `Origin` host must match the request `Host`). To allow another origin, such as the Flutter dev server, set `GBNT_WEB_ALLOWED_ORIGINS` to a comma-separated list like `http://localhost:50123`.
+- At most 32 streams run concurrently, and at most 6 per user; further requests get `429`.
+- Opening a stream is recorded in the audit log as `LOGS_STREAM`.
+
 ---
 
 ## 🛡️ Graceful Docker CLI Fallback

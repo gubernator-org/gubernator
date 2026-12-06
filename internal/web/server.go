@@ -527,6 +527,7 @@ func StartDashboard() {
 		api.GET("/state", stateHandler)
 		api.GET("/stack/:id/compose", getStackComposeHandler)
 		api.GET("/task/:id/logs", taskLogsHandler)
+		api.GET("/task/:id/logs/stream", taskLogsStreamHandler)
 		api.GET("/task/:id/inspect", taskInspectHandler)
 		api.GET("/settings", getSettingsHandler)
 		api.GET("/node/:id", nodeInspectHandler)
