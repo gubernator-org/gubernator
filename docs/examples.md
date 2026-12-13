@@ -184,3 +184,17 @@ This page is your index to the progressive tutorials included with Gubernator. E
 - **6 Standardized FIWARE Smart Data Models**: `WeatherObserved`, `AirQualityObserved`, `TrafficFlowObserved`, `Streetlight`, `ThreePhaseAcMeasurement`, and `WaterQualityObserved`
 - Interactive **Smart City Digital Twin Control Center UI** (`https://fiware.gbnt.local`) with live streetlight dimmer actuation, rush-hour traffic simulation, and raw NGSI-v2 JSON inspector
 
+
+---
+
+## Example Unikernels & Hybrid Stacks — Dual-Runtime MicroVMs (`v5.0.0+`)
+
+**Target**: Intermediate / Edge & Cloud-Native Architects  
+**Goal**: Deploy pure Unikraft Unikernel workloads alongside Docker containers, including Hybrid stacks combining Unikernel gateways/caches with Docker Postgres databases
+
+[Start Example Unikernels & Hybrid →](example-unikernels.md)
+
+- 3 pure Unikernel blueprints (`01-unikernel-nginx-edge.yml`, `02-unikernel-redis-cache.yml`, `03-unikernel-labels-helloworld.yml`) covering `runtime: unikernel`, `x-gbnt-runtime: unikernel`, and *Labels-First* `gbnt.runtime=unikernel`
+- 2 Hybrid blueprints (`04-hybrid-gateway-postgres.yml`, `05-hybrid-edge-redis-api.yml`) mixing Unikernel edge proxies/caches with Docker Postgres & Sloth-monitored APIs
+- Automatic `--no-kvm` QEMU TCG fallback on VMs without nested hardware virtualization
+- Integrated in **POC Examples ➔ Unikernels & Hybrid** and `gbnt examples deploy`

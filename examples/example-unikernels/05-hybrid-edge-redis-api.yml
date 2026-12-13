@@ -1,0 +1,45 @@
+name: hybrid-edge-redis-api
+
+services:
+  edge-proxy:
+    image: unikraft.org/nginx:1.25
+    runtime: unikernel
+    ports:
+      - "8092:80"
+    labels:
+      - "ingress.host=hybrid-platform.gbnt.local"
+      - "gbnt.caddy.port=8092"
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.memory=128M"
+      - "gbnt.unikernel.kvm=auto"
+      - "gbnt.unikernel.rootfs=initrd"
+    deploy:
+      replicas: 1
+
+  session-cache:
+    image: unikraft.org/redis:7.0
+    runtime: unikernel
+    ports:
+      - "6380:6379"
+    labels:
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.memory=256M"
+      - "gbnt.unikernel.kvm=auto"
+    deploy:
+      replicas: 1
+
+  orders-api:
+    image: hashicorp/http-echo:latest
+    runtime: docker
+    command:
+      - "-listen=:5678"
+      - "-text=Gubernator Hybrid API OK"
+    ports:
+      - "5678:5678"
+    labels:
+      - "gbnt.slo.target=99.9"
+      - "gbnt.slo.window=30d"
+    deploy:
+      replicas: 1

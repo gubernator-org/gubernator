@@ -229,8 +229,12 @@ class OverviewPage extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.layers_outlined, size: 16,
-                                color: theme.colorScheme.primary.withValues(alpha: 0.7)),
+                            RuntimeBadge(
+                              runtime: s.runtime,
+                              showLabel: false,
+                              compact: true,
+                              iconSize: 18,
+                            ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(s.name,

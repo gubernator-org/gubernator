@@ -1,0 +1,19 @@
+name: unikernel-redis-cache
+x-gbnt-runtime: unikernel
+
+services:
+  cache:
+    image: unikraft.org/redis:7.0
+    ports:
+      - "6379:6379"
+    labels:
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=2"
+      - "gbnt.unikernel.memory=256M"
+      - "gbnt.unikernel.kvm=auto"
+      - "gbnt.unikernel.rootfs=initrd"
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - gbnt.node.runtime.unikernel == true

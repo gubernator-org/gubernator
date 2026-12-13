@@ -57,7 +57,7 @@ import (
 var flutterFS embed.FS
 
 // Version is the current version of Gubernator, populated by main or VERSION file.
-var Version = "v5.0.0"
+var Version = "v5.0.1"
 
 // GetVersion returns the compiled or dynamic version
 func GetVersion() string {
@@ -73,7 +73,7 @@ func GetVersion() string {
 			}
 		}
 	}
-	return "v5.0.0"
+	return "v5.0.1"
 }
 
 // envSlice handles both sequence/list (e.g. ["FOO=bar"]) and map (e.g. FOO: bar) formats for environment variables in YAML.

@@ -1,0 +1,20 @@
+name: unikernel-labels-helloworld
+
+services:
+  helloworld:
+    image: unikraft.org/helloworld:latest
+    ports:
+      - "8080:8080"
+    labels:
+      - "gbnt.runtime=unikernel"
+      - "ingress.host=hello-uk.gbnt.local"
+      - "gbnt.caddy.port=8080"
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.memory=64M"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.kvm=auto"
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - gbnt.node.runtime.unikernel == true

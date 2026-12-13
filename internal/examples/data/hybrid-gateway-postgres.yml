@@ -1,0 +1,30 @@
+name: hybrid-gateway-postgres
+
+services:
+  gateway:
+    image: unikraft.org/nginx:1.25
+    runtime: unikernel
+    ports:
+      - "8090:80"
+    labels:
+      - "ingress.host=hybrid-shop.gbnt.local"
+      - "gbnt.caddy.port=8090"
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.memory=128M"
+      - "gbnt.unikernel.kvm=auto"
+      - "gbnt.unikernel.rootfs=initrd"
+    deploy:
+      replicas: 1
+
+  database:
+    image: postgres:16-alpine
+    runtime: docker
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shopsecret
+    volumes:
+      - /var/contenedores/hybrid-shop-pg:/var/lib/postgresql/data
+    deploy:
+      replicas: 1

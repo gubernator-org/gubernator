@@ -1,0 +1,21 @@
+name: unikernel-nginx-edge
+
+services:
+  edge:
+    image: unikraft.org/nginx:1.25
+    runtime: unikernel
+    ports:
+      - "8088:80"
+    labels:
+      - "ingress.host=edge-uk.gbnt.local"
+      - "gbnt.caddy.port=8088"
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.memory=128M"
+      - "gbnt.unikernel.kvm=auto"
+      - "gbnt.unikernel.rootfs=initrd"
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - gbnt.node.runtime.unikernel == true

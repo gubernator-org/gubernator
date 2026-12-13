@@ -406,7 +406,17 @@ class _LegionsPageState extends State<LegionsPage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             RuntimeIcon(runtime: 'docker', size: 13),
-                            SizedBox(width: 2),
+                            Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 2),
+                              child: Text(
+                                '+',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFA855F7),
+                                ),
+                              ),
+                            ),
                             RuntimeIcon(runtime: 'unikernel', size: 13),
                           ],
                         ),
@@ -642,8 +652,8 @@ class _LegionsPageState extends State<LegionsPage> {
             ),
           ],
         )),
-        // 2. RUNTIME (Blue Docker icon, Orange Unikernel icon, or both for Hybrid)
-        DataCell(RuntimeBadge(runtime: s.runtime, showLabel: true)),
+        // 2. RUNTIME (Blue Docker icon, Orange Unikernel icon, or [Docker] + [Unikernel] for Hybrid)
+        DataCell(RuntimeBadge(runtime: s.runtime, showLabel: true, iconSize: 22)),
         // 3. NAME (with green dot + icon + badge + name)
         DataCell(
           InkWell(

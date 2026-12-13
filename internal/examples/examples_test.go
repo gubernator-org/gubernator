@@ -3,8 +3,10 @@ package examples
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/gubernator-org/gubernator/internal/unikernel"
 	"gopkg.in/yaml.v3"
 )
 
@@ -44,6 +46,9 @@ func TestGetAllPOCExamples(t *testing.T) {
 		"jupyter-datascience",
 		"sre-observability",
 		"scada-dnp3-fuxa",
+		"unikernel-nginx-edge",
+		"unikernel-redis-cache",
+		"hybrid-gateway-postgres",
 	}
 
 	for _, id := range expectedIDs {
@@ -163,4 +168,88 @@ func TestSaveServerStackFile(t *testing.T) {
 	if err == nil {
 		t.Errorf("expected error on empty content, got nil")
 	}
+}
+
+func TestUnikernelAndHybridExamplesYAML(t *testing.T) {
+	expected := map[string]string{
+		"01-unikernel-nginx-edge.yml":       "unikernel",
+		"02-unikernel-redis-cache.yml":      "unikernel",
+		"03-unikernel-labels-helloworld.yml": "unikernel",
+		"04-hybrid-gateway-postgres.yml":    "hybrid",
+		"05-hybrid-edge-redis-api.yml":      "hybrid",
+	}
+
+	type testCompose struct {
+		XGbntRuntime string `yaml:"x-gbnt-runtime"`
+		Services     map[string]struct {
+			Image   string            `yaml:"image"`
+			Runtime string            `yaml:"runtime"`
+			Labels  interface{}       `yaml:"labels"`
+			Deploy  struct {
+				Placement struct {
+					Constraints []string `yaml:"constraints"`
+				} `yaml:"placement"`
+			} `yaml:"deploy"`
+		} `yaml:"services"`
+	}
+
+	parseLabels := func(raw interface{}) map[string]string {
+		out := map[string]string{}
+		switch v := raw.(type) {
+		case map[string]interface{}:
+			for k, val := range v {
+				out[k] = toString(val)
+			}
+		case []interface{}:
+			for _, item := range v {
+				s := toString(item)
+				if idx := strings.Index(s, "="); idx > 0 {
+					out[strings.TrimSpace(s[:idx])] = strings.TrimSpace(s[idx+1:])
+				}
+			}
+		}
+		return out
+	}
+
+	for filename, wantRuntime := range expected {
+		path := filepath.Join("..", "..", "examples", "example-unikernels", filename)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("failed to read %s: %v", path, err)
+		}
+		var doc testCompose
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("invalid YAML in %s: %v", filename, err)
+		}
+		if len(doc.Services) == 0 {
+			t.Fatalf("%s has 0 services", filename)
+		}
+		var svcRuntimes []string
+		for _, svc := range doc.Services {
+			rt, _ := unikernel.ResolveServiceRuntime(
+				doc.XGbntRuntime,
+				svc.Runtime,
+				"",
+				svc.Image,
+				parseLabels(svc.Labels),
+				nil,
+				svc.Deploy.Placement.Constraints,
+				"",
+				"",
+				"",
+			)
+			svcRuntimes = append(svcRuntimes, rt)
+		}
+		got := unikernel.ComputeStackRuntime(svcRuntimes, doc.XGbntRuntime)
+		if got != wantRuntime {
+			t.Errorf("%s: ComputeStackRuntime=%q, want %q (services=%v)", filename, got, wantRuntime, svcRuntimes)
+		}
+	}
+}
+
+func toString(v interface{}) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
 }

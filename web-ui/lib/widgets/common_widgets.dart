@@ -105,7 +105,18 @@ class RuntimeBadge extends StatelessWidget {
           children: [
             if (isHybrid) ...[
               RuntimeIcon(runtime: 'docker', size: effectiveIconSize),
-              const SizedBox(width: 3),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                child: Text(
+                  '+',
+                  style: TextStyle(
+                    fontSize: compact ? 11 : 12.5,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                    color: accentColor,
+                  ),
+                ),
+              ),
               RuntimeIcon(runtime: 'unikernel', size: effectiveIconSize),
             ] else
               RuntimeIcon(runtime: norm, size: effectiveIconSize),

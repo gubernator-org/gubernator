@@ -164,6 +164,10 @@ class _POCExamplesDialogState extends State<POCExamplesDialog> {
         return Icons.monitor_heart_outlined;
       case 'sensors':
         return Icons.sensors;
+      case 'memory':
+        return Icons.memory;
+      case 'hub':
+        return Icons.hub_outlined;
       default:
         return Icons.rocket_launch;
     }
@@ -171,7 +175,7 @@ class _POCExamplesDialogState extends State<POCExamplesDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final categories = ['All', 'Web & Ingress', 'Database & CMS', 'SRE & Observability', 'Automation & AI', 'AI & Data Science', 'IoT & Industrial SCADA'];
+    final categories = ['All', 'Unikernels & Hybrid', 'Web & Ingress', 'Database & CMS', 'SRE & Observability', 'Automation & AI', 'AI & Data Science', 'IoT & Industrial SCADA'];
     final filtered = _examples.where((ex) {
       if (_selectedCategory == 'All') return true;
       return ex.category == _selectedCategory;

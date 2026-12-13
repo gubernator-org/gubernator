@@ -44,6 +44,7 @@ class _TopoStackNode {
   final String id;
   final String stackId;
   final String name;
+  final String runtime;
   final Color accentColor;
   final int totalServices;
   final int runningContainers;
@@ -58,6 +59,7 @@ class _TopoStackNode {
     required this.id,
     required this.stackId,
     required this.name,
+    this.runtime = 'docker',
     required this.accentColor,
     required this.totalServices,
     required this.runningContainers,
@@ -81,6 +83,7 @@ class _TopoContainerNode {
   final String nodeId;
   final String image;
   final String status;
+  final String runtime;
   final String ip;
   final List<String> ports;
   final double cpuPercent;
@@ -101,6 +104,7 @@ class _TopoContainerNode {
     required this.nodeId,
     required this.image,
     required this.status,
+    this.runtime = 'docker',
     required this.ip,
     required this.ports,
     required this.cpuPercent,
@@ -1064,6 +1068,7 @@ class _ClusterTopologyDashboardState extends State<_ClusterTopologyDashboard> {
         nodeId: resolvedNodeId,
         image: svc.image,
         status: task.status,
+        runtime: task.runtime,
         ip: task.containerIp,
         ports: svc.ports,
         cpuPercent: task.cpuPercent,
@@ -1093,6 +1098,7 @@ class _ClusterTopologyDashboardState extends State<_ClusterTopologyDashboard> {
             nodeId: targetNodeId,
             image: svc.image.isNotEmpty ? svc.image : 'No active container',
             status: 'stopped',
+            runtime: svc.runtime,
             ip: '',
             ports: svc.ports,
             cpuPercent: 0,
@@ -1113,6 +1119,7 @@ class _ClusterTopologyDashboardState extends State<_ClusterTopologyDashboard> {
           nodeId: targetNodeId,
           image: 'No services/tasks deployed',
           status: 'stopped',
+          runtime: stack.runtime,
           ip: '',
           ports: const [],
           cpuPercent: 0,
@@ -1167,6 +1174,7 @@ class _ClusterTopologyDashboardState extends State<_ClusterTopologyDashboard> {
         id: 'stack-${stack.id}',
         stackId: stack.id,
         name: stack.name,
+        runtime: stack.runtime,
         accentColor: stackColorById[stack.id] ?? _kStackPalette.first,
         totalServices: stackSvcs.length,
         runningContainers: stackCtrs.where((c) => c.isRunning).length,
@@ -2046,19 +2054,27 @@ class _ClusterTopologyDashboardState extends State<_ClusterTopologyDashboard> {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(6),
+                  if (st.isUnmanaged)
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Icon(
+                        Icons.inventory_2_outlined,
+                        size: 13,
+                        color: accent,
+                      ),
+                    )
+                  else
+                    RuntimeBadge(
+                      runtime: st.runtime,
+                      showLabel: false,
+                      compact: true,
+                      iconSize: 18,
                     ),
-                    child: Icon(
-                      st.isUnmanaged ? Icons.inventory_2_outlined : Icons.layers,
-                      size: 13,
-                      color: accent,
-                    ),
-                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -2310,6 +2326,9 @@ class _ClusterTopologyDashboardState extends State<_ClusterTopologyDashboard> {
                       shape: BoxShape.circle,
                     ),
                   ),
+                  const SizedBox(width: 5),
+                  RuntimeIcon(runtime: c.runtime, size: 15),
+                  const SizedBox(width: 5),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
