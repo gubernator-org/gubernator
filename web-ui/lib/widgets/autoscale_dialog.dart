@@ -35,6 +35,17 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
   bool _saving = false;
   String? _errorMessage;
 
+  bool get _isTargetUnikernel {
+    if (_selectedServiceId != null) {
+      final svc = widget.stackServices.where((s) => s.id == _selectedServiceId).firstOrNull;
+      if (svc != null) return svc.isUnikernel;
+    }
+    if (widget.service != null) return widget.service!.isUnikernel;
+    if (widget.stack != null && widget.stack!.isUnikernel) return true;
+    if (widget.stackServices.isNotEmpty && widget.stackServices.every((s) => s.isUnikernel)) return true;
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -52,7 +63,7 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
       _cooldown = initialSvc.autoscaleCooldown;
     } else {
       _enabled = false;
-      _metric = 'gpu'; // Default to prominent GPU metric
+      _metric = (initialSvc?.isUnikernel == true || widget.stack?.isUnikernel == true) ? 'cpu' : 'gpu';
       _scope = 'host';
       _target = 80.0;
       _minReplicas = 1;
@@ -62,6 +73,9 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
 
     if (widget.service != null) {
       _selectedServiceId = widget.service!.id;
+    }
+    if (_isTargetUnikernel && _metric == 'gpu') {
+      _metric = 'cpu';
     }
   }
 
@@ -79,6 +93,9 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
           _maxReplicas = svc.autoscaleMax;
           _cooldown = svc.autoscaleCooldown;
         }
+      }
+      if (_isTargetUnikernel && _metric == 'gpu') {
+        _metric = 'cpu';
       }
     });
   }
@@ -334,14 +351,24 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
                       Row(
                         children: [
                           Expanded(
-                            child: _metricCard(
-                              title: 'GPU (NVIDIA / CUDA)',
-                              badge: 'AI / ML ACCELERATED',
-                              subtitle: 'Monitors real-time GPU load & memory via DCGM. Binds to GPU-enabled Centurions.',
-                              icon: Icons.developer_board,
-                              selected: isGpu,
-                              accentColor: const Color(0xFFA855F7),
-                              onTap: () => setState(() => _metric = 'gpu'),
+                            child: Tooltip(
+                              message: _isTargetUnikernel
+                                  ? 'GPU autoscaling is only available for Docker GPU containers'
+                                  : 'Monitor NVIDIA / CUDA GPU load',
+                              child: _metricCard(
+                                title: 'GPU (NVIDIA / CUDA)',
+                                badge: _isTargetUnikernel ? 'ONLY DOCKER' : 'AI / ML ACCELERATED',
+                                subtitle: _isTargetUnikernel
+                                    ? 'Disabled for Unikernel workloads. Select CPU Utilization instead.'
+                                    : 'Monitors real-time GPU load & memory via DCGM. Binds to GPU-enabled Centurions.',
+                                icon: Icons.developer_board,
+                                selected: isGpu,
+                                disabled: _isTargetUnikernel,
+                                accentColor: const Color(0xFFA855F7),
+                                onTap: () {
+                                  if (!_isTargetUnikernel) setState(() => _metric = 'gpu');
+                                },
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -349,7 +376,7 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
                             child: _metricCard(
                               title: 'CPU Utilization',
                               badge: 'STANDARD COMPUTE',
-                              subtitle: 'Monitors container CPU % against CPU quota / reservation limits.',
+                              subtitle: 'Monitors workload CPU % against CPU quota / reservation limits.',
                               icon: Icons.speed,
                               selected: !isGpu,
                               accentColor: const Color(0xFF06B6D4),
@@ -628,13 +655,16 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
     required String subtitle,
     required IconData icon,
     required bool selected,
+    bool disabled = false,
     required Color accentColor,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: AnimatedContainer(
+    return Opacity(
+      opacity: disabled ? 0.45 : 1.0,
+      child: InkWell(
+        onTap: disabled ? null : onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -691,6 +721,7 @@ class _AutoscaleControlDialogState extends State<AutoscaleControlDialog> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

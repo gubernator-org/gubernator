@@ -107,3 +107,19 @@ To tear down all provisioned cloud resources and stop billing:
 cd terraform/<chosen_provider>
 terraform destroy -auto-approve
 ```
+
+
+---
+
+## 🟠 Dual-Runtime & Unikernel Engine Provisioning (`v5.0.0+`)
+
+All 5 provider modules (`aws`, `digitalocean`, `gcp`, `hetzner`, `proxmox`) accept two Unikernel parameters and propagate them automatically into the generated `ansible/inventory.ini` under `[cluster:vars]`:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `enable_unikernel` | `true` | Enables the Ansible `unikernel` role (`kraft` + QEMU/KVM + `gbnt-uk0` bridge) alongside Docker CE on every cluster node |
+| `unikernel_driver` | `"kraft"` | Default Unikernel runtime driver (`kraft` or `firecracker`) exported to `GBNT_UNIKERNEL_DRIVER` |
+| `enable_nested_virtualization` *(GCP only)* | `false` | Adds `advanced_machine_features { enable_nested_virtualization = true }` on N2/C2/N2D Compute Engine VMs for hardware `/dev/kvm` acceleration |
+
+> [!TIP]
+> On standard cloud VMs without nested KVM (e.g., AWS `t3.*`, DO Droplets, Hetzner Cloud), Gubernator's `KraftDriver` automatically detects the absence of `/dev/kvm` and executes Unikernels cleanly using QEMU TCG (`--no-kvm`), advertising `gbnt.node.unikernel.kvm=false`. On Proxmox VE (enable host CPU type `host`) or GCP with `enable_nested_virtualization = true`, `/dev/kvm` hardware acceleration is automatically enabled (`gbnt.node.unikernel.kvm=true`).

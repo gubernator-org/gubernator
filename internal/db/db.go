@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -317,16 +318,18 @@ func seedInitialData() {
 
 	if count == 0 {
 		slog.Info("seeding initial manager node")
+		managerLabels := map[string]string{
+			"gbnt.node.role": "manager",
+			"gbnt.node.zone": "local",
+			"gbnt.node.arch": DetectArch(),
+		}
+		PopulateLocalRuntimeLabels(managerLabels)
 		managerNode := Node{
 			ID:     "node-local-manager",
 			IP:     DetectLocalIP(),
 			Role:   "manager",
 			Status: "active",
-			Labels: map[string]string{
-				"gbnt.node.role": "manager",
-				"gbnt.node.zone": "local",
-				"gbnt.node.arch": DetectArch(),
-			},
+			Labels: managerLabels,
 		}
 
 		if err := DB.Create(&managerNode).Error; err != nil {
@@ -335,7 +338,8 @@ func seedInitialData() {
 			slog.Info("initial manager node seeded")
 		}
 	} else {
-		// Update the manager node with the real IP in case it was 127.0.0.1 or changed
+		// Update the manager node with the real IP in case it was 127.0.0.1 or changed,
+		// and refresh local runtime capability labels.
 		var managerNode Node
 		if err := DB.First(&managerNode, "id = ?", "node-local-manager").Error; err == nil {
 			currentIP := DetectLocalIP()
@@ -343,7 +347,72 @@ func seedInitialData() {
 				DB.Model(&managerNode).Update("ip", currentIP)
 				slog.Info("updated manager node IP", "new_ip", currentIP)
 			}
+			if managerNode.Labels == nil {
+				managerNode.Labels = make(map[string]string)
+			}
+			beforeDocker := managerNode.Labels["gbnt.node.runtime.docker"]
+			beforeUK := managerNode.Labels["gbnt.node.runtime.unikernel"]
+			beforeKVM := managerNode.Labels["gbnt.node.unikernel.kvm"]
+			beforeDriver := managerNode.Labels["gbnt.node.unikernel.driver"]
+			PopulateLocalRuntimeLabels(managerNode.Labels)
+			if beforeDocker != managerNode.Labels["gbnt.node.runtime.docker"] ||
+				beforeUK != managerNode.Labels["gbnt.node.runtime.unikernel"] ||
+				beforeKVM != managerNode.Labels["gbnt.node.unikernel.kvm"] ||
+				beforeDriver != managerNode.Labels["gbnt.node.unikernel.driver"] {
+				_ = DB.Save(&managerNode).Error
+			}
 		}
+	}
+}
+
+// PopulateLocalRuntimeLabels detects Docker and Unikernel runtime support on the local host
+// and writes the standardized gbnt.node.runtime.* and gbnt.node.unikernel.* labels.
+func PopulateLocalRuntimeLabels(labels map[string]string) {
+	if labels == nil {
+		return
+	}
+	_, dockerErr := exec.LookPath("docker")
+	if dockerErr == nil {
+		labels["gbnt.node.runtime.docker"] = "true"
+	} else {
+		labels["gbnt.node.runtime.docker"] = "false"
+	}
+
+	_, kraftErr := exec.LookPath("kraft")
+	_, qemuX86Err := exec.LookPath("qemu-system-x86_64")
+	_, qemuArmErr := exec.LookPath("qemu-system-aarch64")
+	ukAvailable := kraftErr == nil || qemuX86Err == nil || qemuArmErr == nil
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GBNT_UNIKERNEL_ENABLED"))) {
+	case "true", "1", "yes":
+		ukAvailable = true
+	case "false", "0", "no":
+		ukAvailable = false
+	}
+	if ukAvailable {
+		labels["gbnt.node.runtime.unikernel"] = "true"
+	} else {
+		labels["gbnt.node.runtime.unikernel"] = "false"
+	}
+
+	driver := strings.TrimSpace(os.Getenv("GBNT_UNIKERNEL_DRIVER"))
+	if driver == "" {
+		driver = "kraft"
+	}
+	labels["gbnt.node.unikernel.driver"] = driver
+
+	kvmOK := false
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("GBNT_UNIKERNEL_KVM"))); v == "true" || v == "1" {
+		kvmOK = true
+	} else if v != "false" && v != "0" {
+		if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
+			kvmOK = true
+			_ = f.Close()
+		}
+	}
+	if kvmOK {
+		labels["gbnt.node.unikernel.kvm"] = "true"
+	} else {
+		labels["gbnt.node.unikernel.kvm"] = "false"
 	}
 }
 
@@ -384,6 +453,27 @@ func UpdateNodeLabels(nodeID string, newLabels map[string]string) error {
 		archVal = DetectArch()
 	}
 	newLabels["gbnt.node.arch"] = archVal
+
+	// Preserve or populate runtime capability system labels
+	if node.ID == "node-local-manager" {
+		PopulateLocalRuntimeLabels(newLabels)
+	} else {
+		for _, sysKey := range []string{
+			"gbnt.node.runtime.docker",
+			"gbnt.node.runtime.unikernel",
+			"gbnt.node.unikernel.driver",
+			"gbnt.node.unikernel.kvm",
+		} {
+			if _, ok := newLabels[sysKey]; !ok {
+				if existingVal, has := node.Labels[sysKey]; has && existingVal != "" {
+					newLabels[sysKey] = existingVal
+				}
+			}
+		}
+		if newLabels["gbnt.node.runtime.docker"] == "" {
+			newLabels["gbnt.node.runtime.docker"] = "true"
+		}
+	}
 
 	node.Labels = newLabels
 	return DB.Save(&node).Error

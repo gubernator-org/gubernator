@@ -100,6 +100,13 @@ resource "google_compute_instance" "manager" {
     ssh-keys = "${var.ssh_user}:${file(pathexpand(var.ssh_public_key_path))}"
   }
 
+  dynamic "advanced_machine_features" {
+    for_each = var.enable_nested_virtualization ? [1] : []
+    content {
+      enable_nested_virtualization = true
+    }
+  }
+
   tags = ["gubernator", "manager"]
 }
 
@@ -125,6 +132,13 @@ resource "google_compute_instance" "workers" {
     ssh-keys = "${var.ssh_user}:${file(pathexpand(var.ssh_public_key_path))}"
   }
 
+  dynamic "advanced_machine_features" {
+    for_each = var.enable_nested_virtualization ? [1] : []
+    content {
+      enable_nested_virtualization = true
+    }
+  }
+
   tags = ["gubernator", "worker"]
 }
 
@@ -138,6 +152,8 @@ resource "local_file" "ansible_inventory" {
     worker_storage_ips = google_compute_instance.workers[*].network_interface[0].network_ip
     ssh_user           = var.ssh_user
     ssh_key            = var.ssh_private_key_path
+    enable_unikernel   = var.enable_unikernel
+    unikernel_driver   = var.unikernel_driver
   })
   filename = "${path.module}/../../ansible/inventory.ini"
 }

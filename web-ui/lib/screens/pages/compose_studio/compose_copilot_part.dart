@@ -49,6 +49,13 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                 ),
               ),
               const SizedBox(width: 8),
+              if (currentTarget.isNotEmpty) ...[
+                RuntimeIcon(
+                  runtime: ComposeSmartMerger.detectServiceRuntime(val.text, currentTarget),
+                  size: 16,
+                ),
+                const SizedBox(width: 6),
+              ],
               // Dropdown selector
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -258,6 +265,7 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                     runSpacing: 6,
                     children: [
                       _buildAdaptiveTabPill('Docker', 'docker', Icons.view_in_ar, const Color(0xFF38BDF8), blocksMap['docker']?.isPresent ?? false, theme, isDark),
+                      _buildAdaptiveTabPill('Unikernel', 'unikernel', Icons.memory, const Color(0xFFF97316), blocksMap['unikernel']?.isPresent ?? false, theme, isDark),
                       _buildAdaptiveTabPill('Resources', 'resources', Icons.speed, const Color(0xFF10B981), blocksMap['resources']?.isPresent ?? false, theme, isDark),
                       _buildAdaptiveTabPill('Autoscale', 'autoscale', Icons.bolt, const Color(0xFFA855F7), blocksMap['autoscale']?.isPresent ?? false, theme, isDark),
                       _buildAdaptiveTabPill('Caddy', 'caddy', Icons.public, const Color(0xFF8B5CF6), blocksMap['caddy']?.isPresent ?? false, theme, isDark),
@@ -292,6 +300,8 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                     title: '⚡ GPU AI/Inference Cluster Autoscale',
                     subtitle: 'Target 80% GPU utilization across GPU Centurions (Min: 1, Max: 4)',
                     icon: Icons.developer_board,
+                    runtimeBadge: 'SOLO DOCKER',
+                    runtimeBadgeColor: const Color(0xFF3B82F6),
                     isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.autoscaling.metric', 'gpu', _effectiveTargetService),
                     activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.autoscaling.metric', targetServiceName: _effectiveTargetService),
                     onTap: () {
@@ -1442,6 +1452,8 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                     title: 'NVIDIA GPU Accelerated Node',
                     subtitle: 'gbnt.node.gpu=nvidia (Labels-First)',
                     icon: Icons.developer_board,
+                    runtimeBadge: 'SOLO DOCKER',
+                    runtimeBadgeColor: const Color(0xFF3B82F6),
                     isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.node.gpu', 'nvidia', _effectiveTargetService),
                     activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.node.gpu', targetServiceName: _effectiveTargetService),
                     onTap: () {
@@ -1536,6 +1548,309 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                   }),
                 ],
 
+                if (_activeCopilotTab == 'unikernel') ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF97316).withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFF97316).withValues(alpha: 0.45)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const RuntimeIcon(runtime: 'unikernel', size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Text(
+                                    'Motor Unikernel (Unikraft / QEMU / Firecracker)',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF97316).withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: const Color(0xFFF97316).withValues(alpha: 0.6)),
+                                    ),
+                                    child: const Text(
+                                      'SOLO UNIKERNEL',
+                                      style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFFF97316)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Configuración exclusiva para servicios Unikernel. En stacks híbridos, selecciona arriba el servicio destino y activa "runtime: unikernel".',
+                                style: TextStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Builder(builder: (context) {
+                    final targetSvc = _effectiveTargetService;
+                    final isTargetUk = targetSvc.isNotEmpty &&
+                        ComposeSmartMerger.detectServiceRuntime(_codeController.text, targetSvc) == 'unikernel';
+
+                    void applyUkLabels(List<MapEntry<String, String>> entries, String title) {
+                      var yaml = _codeController.text;
+                      if (targetSvc.isNotEmpty && ComposeSmartMerger.detectServiceRuntime(yaml, targetSvc) != 'unikernel') {
+                        final rtRes = ComposeSmartMerger.setServiceRuntime(
+                          yaml,
+                          _codeController.selection.baseOffset,
+                          'unikernel',
+                          targetServiceName: targetSvc,
+                        );
+                        yaml = rtRes.newYaml;
+                      }
+                      _applySmartMerge(ComposeSmartMerger.toggleLabels(
+                        yaml,
+                        _codeController.selection.baseOffset,
+                        entries,
+                        categoryTitle: title,
+                        targetServiceName: targetSvc,
+                      ));
+                    }
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildSnippetCard(
+                          title: isTargetUk ? 'Runtime: Unikernel Activo' : 'Activar Runtime Unikernel',
+                          subtitle: 'Inserta "runtime: unikernel" en el servicio "$targetSvc"',
+                          icon: Icons.memory,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: isTargetUk,
+                          onTap: () {
+                            _applySmartMerge(ComposeSmartMerger.setServiceRuntime(
+                              _codeController.text,
+                              _codeController.selection.baseOffset,
+                              isTargetUk ? 'docker' : 'unikernel',
+                              targetServiceName: targetSvc,
+                            ));
+                          },
+                          onRemove: () {
+                            _applySmartMerge(ComposeSmartMerger.setServiceRuntime(
+                              _codeController.text,
+                              _codeController.selection.baseOffset,
+                              'docker',
+                              targetServiceName: targetSvc,
+                            ));
+                          },
+                        ),
+                        _buildSnippetCard(
+                          title: 'Plataforma QEMU + KVM Auto (TCG Fallback)',
+                          subtitle: 'gbnt.unikernel.plat=qemu • gbnt.unikernel.kvm=auto',
+                          icon: Icons.developer_board,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.plat', 'qemu', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.plat', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(
+                            const [
+                              MapEntry('gbnt.unikernel.plat', 'qemu'),
+                              MapEntry('gbnt.unikernel.kvm', 'auto'),
+                            ],
+                            'Unikernel QEMU Platform',
+                          ),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text,
+                            _codeController.selection.baseOffset,
+                            const ['gbnt.unikernel.plat', 'gbnt.unikernel.kvm'],
+                            categoryTitle: 'Unikernel QEMU Platform',
+                            targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Plataforma Firecracker MicroVM',
+                          subtitle: 'gbnt.unikernel.plat=fc • gbnt.unikernel.kvm=true (x86_64 KVM)',
+                          icon: Icons.local_fire_department,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.plat', 'fc', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.plat', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(
+                            const [
+                              MapEntry('gbnt.unikernel.plat', 'fc'),
+                              MapEntry('gbnt.unikernel.kvm', 'true'),
+                            ],
+                            'Firecracker MicroVM',
+                          ),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text,
+                            _codeController.selection.baseOffset,
+                            const ['gbnt.unikernel.plat', 'gbnt.unikernel.kvm'],
+                            categoryTitle: 'Firecracker MicroVM',
+                            targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Exigir Aceleración Hardware KVM',
+                          subtitle: 'gbnt.unikernel.kvm=true (Planifica solo en nodos con /dev/kvm)',
+                          icon: Icons.bolt,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.kvm', 'true', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.kvm', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(
+                            const [MapEntry('gbnt.unikernel.kvm', 'true')],
+                            'Require KVM',
+                          ),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text,
+                            _codeController.selection.baseOffset,
+                            const ['gbnt.unikernel.kvm'],
+                            categoryTitle: 'Require KVM',
+                            targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'MicroVM Ligera (1 vCPU • 128M RAM)',
+                          subtitle: 'gbnt.unikernel.vcpus=1 • gbnt.unikernel.memory=128M',
+                          icon: Icons.speed,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.memory', '128M', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.memory', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(
+                            const [
+                              MapEntry('gbnt.unikernel.vcpus', '1'),
+                              MapEntry('gbnt.unikernel.memory', '128M'),
+                            ],
+                            'MicroVM 1vCPU / 128M',
+                          ),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text,
+                            _codeController.selection.baseOffset,
+                            const ['gbnt.unikernel.vcpus', 'gbnt.unikernel.memory'],
+                            categoryTitle: 'MicroVM Resources',
+                            targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'MicroVM Estándar (2 vCPUs • 512M RAM)',
+                          subtitle: 'gbnt.unikernel.vcpus=2 • gbnt.unikernel.memory=512M',
+                          icon: Icons.sd_storage,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.memory', '512M', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.memory', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(
+                            const [
+                              MapEntry('gbnt.unikernel.vcpus', '2'),
+                              MapEntry('gbnt.unikernel.memory', '512M'),
+                            ],
+                            'MicroVM 2vCPU / 512M',
+                          ),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text,
+                            _codeController.selection.baseOffset,
+                            const ['gbnt.unikernel.vcpus', 'gbnt.unikernel.memory'],
+                            categoryTitle: 'MicroVM Resources',
+                            targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Arquitectura ARM64',
+                          subtitle: 'gbnt.unikernel.arch=arm64',
+                          icon: Icons.memory,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.arch', 'arm64', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.arch', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(const [MapEntry('gbnt.unikernel.arch', 'arm64')], 'Unikernel ARM64'),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text, _codeController.selection.baseOffset, const ['gbnt.unikernel.arch'],
+                            categoryTitle: 'Unikernel Arch', targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Arquitectura x86_64',
+                          subtitle: 'gbnt.unikernel.arch=x86_64',
+                          icon: Icons.memory,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.arch', 'x86_64', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.arch', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(const [MapEntry('gbnt.unikernel.arch', 'x86_64')], 'Unikernel x86_64'),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text, _codeController.selection.baseOffset, const ['gbnt.unikernel.arch'],
+                            categoryTitle: 'Unikernel Arch', targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Rootfs Inmutable (initrd)',
+                          subtitle: 'gbnt.unikernel.rootfs=initrd (CPIO en memoria)',
+                          icon: Icons.lock_outline,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.rootfs', 'initrd', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.rootfs', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(const [MapEntry('gbnt.unikernel.rootfs', 'initrd')], 'Unikernel Rootfs initrd'),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text, _codeController.selection.baseOffset, const ['gbnt.unikernel.rootfs'],
+                            categoryTitle: 'Unikernel Rootfs', targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Rootfs Compartido (9pfs)',
+                          subtitle: 'gbnt.unikernel.rootfs=9pfs (Montaje VirtIO 9P)',
+                          icon: Icons.folder_shared,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.rootfs', '9pfs', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.rootfs', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(const [MapEntry('gbnt.unikernel.rootfs', '9pfs')], 'Unikernel Rootfs 9pfs'),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text, _codeController.selection.baseOffset, const ['gbnt.unikernel.rootfs'],
+                            categoryTitle: 'Unikernel Rootfs', targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Red Bridge Unikernel (gbnt-uk0)',
+                          subtitle: 'gbnt.unikernel.net=bridge',
+                          icon: Icons.hub,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.unikernel.net', 'bridge', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.unikernel.net', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(const [MapEntry('gbnt.unikernel.net', 'bridge')], 'Unikernel Bridge Net'),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text, _codeController.selection.baseOffset, const ['gbnt.unikernel.net'],
+                            categoryTitle: 'Unikernel Network', targetServiceName: targetSvc,
+                          )),
+                        ),
+                        _buildSnippetCard(
+                          title: 'Afinidad a Centurions con Motor Unikernel',
+                          subtitle: 'gbnt.node.runtime.unikernel=true',
+                          icon: Icons.dns,
+                          runtimeBadge: 'SOLO UNIKERNEL',
+                          runtimeBadgeColor: const Color(0xFFF97316),
+                          isActive: ComposeSmartMerger.hasLabel(_codeController.text, _codeController.selection.baseOffset, 'gbnt.node.runtime.unikernel', 'true', targetSvc),
+                          activeLine: ComposeSmartMerger.getLabelLine(_codeController.text, 'gbnt.node.runtime.unikernel', targetServiceName: targetSvc),
+                          onTap: () => applyUkLabels(const [MapEntry('gbnt.node.runtime.unikernel', 'true')], 'Unikernel Node Affinity'),
+                          onRemove: () => _applySmartMerge(ComposeSmartMerger.removeLabels(
+                            _codeController.text, _codeController.selection.baseOffset, const ['gbnt.node.runtime.unikernel'],
+                            categoryTitle: 'Unikernel Node Affinity', targetServiceName: targetSvc,
+                          )),
+                        ),
+                      ],
+                    );
+                  }),
+                ],
+
                 if (_activeCopilotTab == 'storage') ...[
                   const Text('Storage Granaries (/var/contenedores)', style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 6),
@@ -1598,6 +1913,8 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
     bool isActive = false,
     VoidCallback? onRemove,
     int? activeLine,
+    String? runtimeBadge,
+    Color? runtimeBadgeColor,
   }) {
     final theme = Theme.of(context);
     const activeColor = Color(0xFF10B981);
@@ -1644,6 +1961,27 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                                 Flexible(
                                   child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                                 ),
+                                if (runtimeBadge != null && runtimeBadge.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: (runtimeBadgeColor ?? const Color(0xFFF97316)).withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color: (runtimeBadgeColor ?? const Color(0xFFF97316)).withValues(alpha: 0.55),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      runtimeBadge,
+                                      style: TextStyle(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: runtimeBadgeColor ?? const Color(0xFFF97316),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 if (isActive) ...[
                                   const SizedBox(width: 6),
                                   Container(

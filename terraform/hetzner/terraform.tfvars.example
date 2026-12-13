@@ -8,3 +8,6 @@ image                = "ubuntu-24.04"
 ssh_public_key_path  = "~/.ssh/id_rsa.pub"
 ssh_private_key_path = "~/.ssh/id_rsa"
 ssh_user             = "root"
+
+enable_unikernel     = true
+unikernel_driver     = "kraft"

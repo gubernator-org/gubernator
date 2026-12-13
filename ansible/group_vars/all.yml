@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # Version & Binary Source
-gbnt_version: "v2.32.0"
+gbnt_version: "v5.0.0"
 gbnt_download_url: "https://github.com/gubernator-org/gubernator/releases/download/{{ gbnt_version }}/gbnt-linux-{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
 gbnt_install_path: "/usr/local/bin/gbnt"
 gbnt_data_dir: "/var/lib/gubernator"
@@ -23,6 +23,15 @@ gbnt_obs_port: 4002
 # Docker Configuration
 docker_users:
   - "{{ ansible_user | default('ubuntu') }}"
+
+# Unikernel Runtime Engine (Unikraft / QEMU / KVM)
+enable_unikernel: true
+unikernel_driver: "kraft"
+unikernel_platform: "qemu"
+unikernel_bridge: "gbnt-uk0"
+unikernel_subnet: "10.200.0.0/24"
+unikernel_bridge_ip: "10.200.0.1/24"
+unikernel_state_dir: "/var/lib/gubernator/unikernels"
 docker_log_driver: "json-file"
 docker_log_max_size: "10m"
 docker_log_max_file: "3"

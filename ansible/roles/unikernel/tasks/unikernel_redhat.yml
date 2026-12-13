@@ -1,0 +1,13 @@
+---
+# QEMU & Bridge Networking dependencies for Unikernels on RedHat / Rocky / AlmaLinux / Fedora
+
+- name: Install QEMU KVM, iproute, and Unikernel helpers on RedHat family
+  ansible.builtin.dnf:
+    name:
+      - qemu-kvm
+      - qemu-img
+      - iproute
+      - curl
+      - tar
+      - ca-certificates
+    state: present

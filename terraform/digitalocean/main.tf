@@ -177,6 +177,8 @@ resource "local_file" "ansible_inventory" {
     worker_storage_ips = digitalocean_droplet.workers[*].ipv4_address_private
     ssh_user           = var.ssh_user
     ssh_key            = var.ssh_private_key_path
+    enable_unikernel   = var.enable_unikernel
+    unikernel_driver   = var.unikernel_driver
   })
   filename = "${path.module}/../../ansible/inventory.ini"
 }

@@ -200,6 +200,85 @@ class ComposeAutocomplete {
       icon: Icons.speed,
       snippet: '        - "gbnt.autoscaling.enable=true"\n        - "gbnt.autoscaling.metric=cpu"\n        - "gbnt.autoscaling.scope=host"\n        - "gbnt.autoscaling.target=75"\n        - "gbnt.autoscaling.min=1"\n        - "gbnt.autoscaling.max=4"\n        - "gbnt.autoscaling.cooldown=60s"\n',
     ),
+
+    // Unikernel Only (Unikraft / QEMU / Firecracker)
+    ComposeSnippet(
+      label: 'runtime: unikernel',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Execute service as an isolated Unikernel MicroVM',
+      icon: Icons.memory,
+      snippet: '    runtime: unikernel\n',
+    ),
+    ComposeSnippet(
+      label: 'x-gbnt-runtime',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Set stack-wide runtime to unikernel at Compose root',
+      icon: Icons.layers,
+      snippet: 'x-gbnt-runtime: unikernel\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.plat',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Target VMM hypervisor platform (qemu or fc)',
+      icon: Icons.developer_board,
+      snippet: '        - "gbnt.unikernel.plat=qemu"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.vcpus',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Allocate dedicated vCPUs for the MicroVM',
+      icon: Icons.speed,
+      snippet: '        - "gbnt.unikernel.vcpus=2"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.memory',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Allocate exclusive RAM for the Unikernel MicroVM',
+      icon: Icons.sd_storage,
+      snippet: '        - "gbnt.unikernel.memory=256M"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.kvm',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Hardware KVM mode: auto (TCG fallback), true, or false',
+      icon: Icons.bolt,
+      snippet: '        - "gbnt.unikernel.kvm=auto"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.arch',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Target Unikernel architecture (x86_64 or arm64)',
+      icon: Icons.memory,
+      snippet: '        - "gbnt.unikernel.arch=arm64"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.rootfs',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Root filesystem mode (initrd, 9pfs, virtiofs, erofs)',
+      icon: Icons.storage,
+      snippet: '        - "gbnt.unikernel.rootfs=initrd"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.net',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Unikernel network mode (bridge, tap, user)',
+      icon: Icons.hub,
+      snippet: '        - "gbnt.unikernel.net=bridge"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.unikernel.args',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Custom boot/application arguments passed to Unikernel',
+      icon: Icons.terminal,
+      snippet: '        - "gbnt.unikernel.args=-c /etc/nginx.conf"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.node.runtime.unikernel',
+      category: 'Unikernel Only',
+      description: '(Solo Unikernel) Pin service to Centurions with Unikernel engine enabled',
+      icon: Icons.dns,
+      snippet: '        - "gbnt.node.runtime.unikernel=true"\n',
+    ),
     ComposeSnippet(
       label: 'gbnt.autoscaling.scope',
       category: 'Autoscaling',
@@ -442,14 +521,16 @@ class _ComposeSuggestionBarState extends State<ComposeSuggestionBar> {
                     separatorBuilder: (context, index) => const SizedBox(width: 6),
                     itemBuilder: (context, index) {
                       final item = filtered[index];
+                      final isUkSnippet = item.category == 'Unikernel Only';
+                      final chipColor = isUkSnippet ? const Color(0xFFF97316) : theme.colorScheme.primary;
                       return ActionChip(
-                        avatar: Icon(item.icon, size: 14, color: theme.colorScheme.primary),
-                        label: Text(item.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                        avatar: Icon(item.icon, size: 14, color: chipColor),
+                        label: Text(item.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isUkSnippet ? chipColor : null)),
                         tooltip: '${item.category}: ${item.description}',
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        side: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.3)),
-                        backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.08),
+                        side: BorderSide(color: chipColor.withValues(alpha: 0.35)),
+                        backgroundColor: chipColor.withValues(alpha: 0.08),
                         onPressed: () {
                           final res = ComposeAutocomplete.insertSnippet(widget.controller, item.snippet);
                           if (res != null) {

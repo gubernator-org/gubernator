@@ -124,6 +124,8 @@ resource "local_file" "ansible_inventory" {
     worker_storage_ips = [for i in range(var.worker_count) : var.enable_dual_nic ? "${var.storage_subnet_prefix}.${11 + i}" : ""]
     ssh_user           = var.ssh_user
     ssh_key            = var.ssh_private_key_path
+    enable_unikernel   = var.enable_unikernel
+    unikernel_driver   = var.unikernel_driver
   })
   filename = "${path.module}/../../ansible/inventory.ini"
 }

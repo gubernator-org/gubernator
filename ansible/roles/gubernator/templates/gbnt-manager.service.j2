@@ -15,6 +15,10 @@ Environment="GBNT_API_TOKEN={{ gbnt_api_token }}"
 Environment="GBNT_PORT_API={{ gbnt_api_port }}"
 Environment="GBNT_PORT_WEB={{ gbnt_web_port }}"
 Environment="GBNT_PORT_OBS={{ gbnt_obs_port }}"
+Environment="GBNT_UNIKERNEL_ENABLED={{ (enable_unikernel | default(true)) | bool | lower }}"
+Environment="GBNT_UNIKERNEL_DRIVER={{ unikernel_driver | default('kraft') }}"
+Environment="GBNT_UNIKERNEL_BRIDGE={{ unikernel_bridge | default('gbnt-uk0') }}"
+Environment="GBNT_UNIKERNEL_DIR={{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}"
 
 [Install]
 WantedBy=multi-user.target

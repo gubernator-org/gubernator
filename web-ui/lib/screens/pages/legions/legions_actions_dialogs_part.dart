@@ -161,9 +161,13 @@ extension _LegionsActionsDialogsExt on _LegionsPageState {
   }
 
   Widget _buildTaskActions(Task t) {
+    final svc = widget.state.services.where((s) => s.id == t.serviceId).firstOrNull;
+    final effectiveRuntime = (t.runtime == 'unikernel' || (svc?.isUnikernel ?? false)) ? 'unikernel' : 'docker';
+    final caps = RuntimeCapabilities.forRuntime(effectiveRuntime);
+
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_vert, size: 18),
-      tooltip: 'Container Actions',
+      tooltip: '${caps.workloadNoun} Actions',
       onSelected: (value) {
         switch (value) {
           case 'autoscale': _showTaskAutoscaleDialog(t); break;
@@ -189,14 +193,51 @@ extension _LegionsActionsDialogsExt on _LegionsPageState {
         ),
         const PopupMenuDivider(),
         if (t.status == 'running')
-          const PopupMenuItem<String>(value: 'shell', child: ListTile(leading: Icon(Icons.terminal, size: 18), title: Text('Shell'), contentPadding: EdgeInsets.zero)),
-        const PopupMenuItem<String>(value: 'logs', child: ListTile(leading: Icon(Icons.notes, size: 18), title: Text('Logs'), contentPadding: EdgeInsets.zero)),
+          PopupMenuItem<String>(
+            value: 'shell',
+            enabled: caps.supportsShell,
+            child: ListTile(
+              leading: Icon(Icons.terminal, size: 18, color: caps.supportsShell ? null : Colors.grey),
+              title: Text('Shell', style: TextStyle(color: caps.supportsShell ? null : Colors.grey)),
+              subtitle: caps.supportsShell
+                  ? null
+                  : const Text('Not available in Unikernel', style: TextStyle(fontSize: 11, color: Colors.orange)),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        PopupMenuItem<String>(
+          value: 'logs',
+          child: ListTile(
+            leading: const Icon(Icons.notes, size: 18),
+            title: Text(caps.logsActionLabel),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
         const PopupMenuItem<String>(value: 'inspect', child: ListTile(leading: Icon(Icons.info_outline, size: 18), title: Text('View Details'), contentPadding: EdgeInsets.zero)),
         const PopupMenuDivider(),
         if (t.status == 'running')
-          const PopupMenuItem<String>(value: 'pause', child: ListTile(leading: Icon(Icons.pause, size: 18), title: Text('Pause'), contentPadding: EdgeInsets.zero))
+          PopupMenuItem<String>(
+            value: 'pause',
+            enabled: caps.supportsPause,
+            child: ListTile(
+              leading: Icon(Icons.pause, size: 18, color: caps.supportsPause ? null : Colors.grey),
+              title: Text('Pause', style: TextStyle(color: caps.supportsPause ? null : Colors.grey)),
+              subtitle: caps.supportsPause
+                  ? null
+                  : const Text('Not supported by Unikernel VMM', style: TextStyle(fontSize: 11, color: Colors.orange)),
+              contentPadding: EdgeInsets.zero,
+            ),
+          )
         else if (t.status == 'paused')
-          const PopupMenuItem<String>(value: 'unpause', child: ListTile(leading: Icon(Icons.play_arrow, size: 18), title: Text('Resume'), contentPadding: EdgeInsets.zero))
+          PopupMenuItem<String>(
+            value: 'unpause',
+            enabled: caps.supportsPause,
+            child: ListTile(
+              leading: Icon(Icons.play_arrow, size: 18, color: caps.supportsPause ? null : Colors.grey),
+              title: Text('Resume', style: TextStyle(color: caps.supportsPause ? null : Colors.grey)),
+              contentPadding: EdgeInsets.zero,
+            ),
+          )
         else
           const PopupMenuItem<String>(value: 'start', child: ListTile(leading: Icon(Icons.play_arrow, size: 18), title: Text('Start'), contentPadding: EdgeInsets.zero)),
         const PopupMenuItem<String>(value: 'restart', child: ListTile(leading: Icon(Icons.refresh, size: 18), title: Text('Restart'), contentPadding: EdgeInsets.zero)),
@@ -368,65 +409,109 @@ extension _LegionsActionsDialogsExt on _LegionsPageState {
       _showSnackBar('No active nodes available to migrate stack', isError: true);
       return;
     }
-    String selectedNodeId = activeNodes.first.id;
+    final needsUnikernel = s.isUnikernel || s.isHybrid;
+    final preferredNode = needsUnikernel
+        ? activeNodes.where((n) => n.supportsUnikernel).firstOrNull
+        : null;
+    String selectedNodeId = preferredNode?.id ?? activeNodes.first.id;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Row(children: [
-            const Icon(Icons.swap_horiz, color: Colors.blueAccent),
-            const SizedBox(width: 8),
-            Text('Migrate Stack: ${s.name}'),
-          ]),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Select the target host to move this stack to. All containers for "${s.name}" '
-                'will be removed from their current host and redeployed on the selected target node.',
-                style: const TextStyle(fontSize: 13, color: Colors.grey),
-              ),
-              const SizedBox(height: 16),
-              const Text('Target Node:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              const SizedBox(height: 6),
-              DropdownButtonFormField<String>(
-                initialValue: selectedNodeId,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        builder: (context, setDialogState) {
+          final targetNode = activeNodes.where((n) => n.id == selectedNodeId).firstOrNull;
+          final missingUnikernelSupport = needsUnikernel && targetNode != null && !targetNode.supportsUnikernel;
+
+          return AlertDialog(
+            title: Row(children: [
+              const Icon(Icons.swap_horiz, color: Colors.blueAccent),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Migrate Stack: ${s.name}')),
+              RuntimeBadge(runtime: s.runtime, showLabel: true, compact: true),
+            ]),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Select the target host to move this stack to. All workloads for "${s.name}" '
+                  'will be stopped on their current host and redeployed on the selected target node.',
+                  style: const TextStyle(fontSize: 13, color: Colors.grey),
                 ),
-                items: activeNodes.map((n) {
-                  final label = '${n.id} (${n.ip}) [${n.role.toUpperCase()}]';
-                  return DropdownMenuItem<String>(
-                    value: n.id,
-                    child: Text(label, style: const TextStyle(fontSize: 13, fontFamily: 'Courier New')),
-                  );
-                }).toList(),
-                onChanged: (val) {
-                  if (val != null) setDialogState(() => selectedNodeId = val);
+                const SizedBox(height: 16),
+                const Text('Target Node:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedNodeId,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  items: activeNodes.map((n) {
+                    final label = '${n.id} (${n.ip}) [${n.role.toUpperCase()}]';
+                    return DropdownMenuItem<String>(
+                      value: n.id,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          RuntimeIcon(runtime: 'docker', size: 14, muted: !n.supportsDocker),
+                          const SizedBox(width: 4),
+                          RuntimeIcon(runtime: 'unikernel', size: 14, muted: !n.supportsUnikernel),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontFamily: 'Courier New')),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) setDialogState(() => selectedNodeId = val);
+                  },
+                ),
+                if (missingUnikernelSupport) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.orange.withValues(alpha: 0.5)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 18),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Warning: This stack includes Unikernel workloads, but the selected Centurion does not advertise gbnt.node.runtime.unikernel=true.',
+                            style: TextStyle(fontSize: 12, color: Colors.orange),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+              FilledButton.icon(
+                icon: const Icon(Icons.swap_horiz, size: 18),
+                label: const Text('Migrate Stack'),
+                onPressed: () async {
+                  Navigator.of(ctx).pop();
+                  final ok = await ApiService.migrateStack(s.id, selectedNodeId);
+                  if (ok) {
+                    _showSnackBar('Stack "${s.name}" successfully migrated to $selectedNodeId');
+                    widget.onRefresh();
+                  } else {
+                    _showSnackBar('Failed to migrate stack "${s.name}"', isError: true);
+                  }
                 },
               ),
             ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-            FilledButton.icon(
-              icon: const Icon(Icons.swap_horiz, size: 18),
-              label: const Text('Migrate Stack'),
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                final ok = await ApiService.migrateStack(s.id, selectedNodeId);
-                if (ok) {
-                  _showSnackBar('Stack "${s.name}" successfully migrated to $selectedNodeId');
-                  widget.onRefresh();
-                } else {
-                  _showSnackBar('Failed to migrate stack "${s.name}"', isError: true);
-                }
-              },
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

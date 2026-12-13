@@ -1,0 +1,127 @@
+---
+# Unikernel Runtime Engine Installation (Unikraft / QEMU / KVM + Bridge Networking)
+
+- name: Install QEMU & Unikernel dependencies on Debian/Ubuntu
+  ansible.builtin.include_tasks: unikernel_debian.yml
+  when: ansible_os_family == "Debian"
+
+- name: Install QEMU & Unikernel dependencies on RedHat/Rocky/Fedora
+  ansible.builtin.include_tasks: unikernel_redhat.yml
+  when: ansible_os_family == "RedHat"
+
+- name: Ensure /etc/modules-load.d directory exists
+  ansible.builtin.file:
+    path: /etc/modules-load.d
+    state: directory
+    mode: '0755'
+
+- name: Persist KVM kernel modules for Unikernel acceleration
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/gubernator-unikernel.conf
+    content: |
+      kvm
+      {% if ansible_architecture in ['x86_64', 'amd64'] %}
+      kvm_intel
+      kvm_amd
+      {% endif %}
+      tun
+      vhost_net
+    mode: '0644'
+  ignore_errors: yes
+
+- name: Load kvm kernel module if supported by host CPU
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - kvm
+    - tun
+    - vhost_net
+  ignore_errors: yes
+
+- name: Load architecture-specific KVM hardware virtualization module
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - kvm_intel
+    - kvm_amd
+  when: ansible_architecture in ['x86_64', 'amd64']
+  ignore_errors: yes
+
+- name: Check if /dev/kvm device is available
+  ansible.builtin.stat:
+    path: /dev/kvm
+  register: kvm_device
+
+- name: Report KVM hardware acceleration status
+  ansible.builtin.debug:
+    msg: >-
+      KVM acceleration {{ 'ENABLED (/dev/kvm present)' if kvm_device.stat.exists else 'NOT available — Unikernel engine will fall back to QEMU TCG (--no-kvm)' }}
+
+- name: Ensure docker_users belong to kvm group when /dev/kvm exists
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: kvm
+    append: yes
+  loop: "{{ docker_users | default([]) }}"
+  when: kvm_device.stat.exists
+  ignore_errors: yes
+
+- name: Install Unikraft (kraft) CLI binary for Unikernel orchestration
+  ansible.builtin.shell: |
+    curl -sSfL https://get.kraftkit.sh | sh
+  args:
+    creates: /usr/local/bin/kraft
+  when: (unikernel_driver | default('kraft')) == 'kraft'
+
+- name: Verify kraft CLI installation
+  ansible.builtin.command: /usr/local/bin/kraft version
+  register: kraft_version_out
+  changed_when: false
+  failed_when: false
+  when: (unikernel_driver | default('kraft')) == 'kraft'
+
+- name: Create Unikernel runtime state & artifact directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}"
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/images"
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/instances"
+
+- name: Deploy Gubernator Unikernel network bridge systemd unit
+  ansible.builtin.template:
+    src: gbnt-unikernel-net.service.j2
+    dest: /etc/systemd/system/gbnt-unikernel-net.service
+    mode: '0644'
+
+- name: Enable and start Gubernator Unikernel bridge network service
+  ansible.builtin.systemd:
+    name: gbnt-unikernel-net
+    enabled: yes
+    state: started
+    daemon_reload: yes
+
+- name: Allow Unikernel bridge traffic through UFW (Debian/Ubuntu)
+  community.general.ufw:
+    rule: allow
+    interface: "{{ unikernel_bridge | default('gbnt-uk0') }}"
+    direction: "{{ item }}"
+  loop:
+    - in
+    - out
+  when: ansible_os_family == "Debian"
+  ignore_errors: yes
+
+- name: Allow Unikernel bridge interface in Firewalld trusted zone (RedHat)
+  ansible.posix.firewalld:
+    interface: "{{ unikernel_bridge | default('gbnt-uk0') }}"
+    zone: trusted
+    permanent: yes
+    immediate: yes
+    state: enabled
+  when: ansible_os_family == "RedHat"
+  ignore_errors: yes

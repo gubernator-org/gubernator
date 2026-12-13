@@ -8,6 +8,7 @@ import '../../widgets/common_widgets.dart';
 import '../../widgets/shell_dialog.dart';
 import '../../widgets/autoscale_dialog.dart';
 import '../../utils/clipboard_service.dart';
+import '../../utils/runtime_capabilities.dart';
 
 /// Tasks page — PlutoGrid with bulk actions, search, and full container management.
 class TasksPage extends StatefulWidget {
@@ -28,6 +29,7 @@ class TasksPage extends StatefulWidget {
 
 class _TasksPageState extends State<TasksPage> {
   String _selectedGroup = 'all'; // 'all', 'deployed', 'base'
+  String _selectedRuntimeFilter = 'all'; // 'all', 'docker', 'unikernel'
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
   PlutoGridStateManager? _gridStateManager;
@@ -354,9 +356,13 @@ class _TasksPageState extends State<TasksPage> {
   }
 
   Widget _buildTaskActions(Task t) {
+    final svc = widget.state.services.where((s) => s.id == t.serviceId).firstOrNull;
+    final effectiveRuntime = (t.runtime == 'unikernel' || (svc?.isUnikernel ?? false)) ? 'unikernel' : 'docker';
+    final caps = RuntimeCapabilities.forRuntime(effectiveRuntime);
+
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_vert, size: 20),
-      tooltip: 'Actions',
+      tooltip: '${caps.workloadNoun} Actions',
       onSelected: (value) {
         switch (value) {
           case 'autoscale': _showTaskAutoscaleDialog(t); break;
@@ -382,14 +388,51 @@ class _TasksPageState extends State<TasksPage> {
         ),
         const PopupMenuDivider(),
         if (t.status == 'running')
-          const PopupMenuItem<String>(value: 'shell', child: ListTile(leading: Icon(Icons.terminal, size: 20), title: Text('Shell'), contentPadding: EdgeInsets.zero)),
-        const PopupMenuItem<String>(value: 'logs', child: ListTile(leading: Icon(Icons.notes, size: 20), title: Text('Logs'), contentPadding: EdgeInsets.zero)),
+          PopupMenuItem<String>(
+            value: 'shell',
+            enabled: caps.supportsShell,
+            child: ListTile(
+              leading: Icon(Icons.terminal, size: 20, color: caps.supportsShell ? null : Colors.grey),
+              title: Text('Shell', style: TextStyle(color: caps.supportsShell ? null : Colors.grey)),
+              subtitle: caps.supportsShell
+                  ? null
+                  : const Text('Not available in Unikernel', style: TextStyle(fontSize: 11, color: Colors.orange)),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        PopupMenuItem<String>(
+          value: 'logs',
+          child: ListTile(
+            leading: const Icon(Icons.notes, size: 20),
+            title: Text(caps.logsActionLabel),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
         const PopupMenuItem<String>(value: 'inspect', child: ListTile(leading: Icon(Icons.info_outline, size: 20), title: Text('View Details'), contentPadding: EdgeInsets.zero)),
         const PopupMenuDivider(),
         if (t.status == 'running')
-          const PopupMenuItem<String>(value: 'pause', child: ListTile(leading: Icon(Icons.pause, size: 20), title: Text('Pause'), contentPadding: EdgeInsets.zero))
+          PopupMenuItem<String>(
+            value: 'pause',
+            enabled: caps.supportsPause,
+            child: ListTile(
+              leading: Icon(Icons.pause, size: 20, color: caps.supportsPause ? null : Colors.grey),
+              title: Text('Pause', style: TextStyle(color: caps.supportsPause ? null : Colors.grey)),
+              subtitle: caps.supportsPause
+                  ? null
+                  : const Text('Not supported by Unikernel VMM', style: TextStyle(fontSize: 11, color: Colors.orange)),
+              contentPadding: EdgeInsets.zero,
+            ),
+          )
         else if (t.status == 'paused')
-          const PopupMenuItem<String>(value: 'unpause', child: ListTile(leading: Icon(Icons.play_arrow, size: 20), title: Text('Resume'), contentPadding: EdgeInsets.zero))
+          PopupMenuItem<String>(
+            value: 'unpause',
+            enabled: caps.supportsPause,
+            child: ListTile(
+              leading: Icon(Icons.play_arrow, size: 20, color: caps.supportsPause ? null : Colors.grey),
+              title: Text('Resume', style: TextStyle(color: caps.supportsPause ? null : Colors.grey)),
+              contentPadding: EdgeInsets.zero,
+            ),
+          )
         else
           const PopupMenuItem<String>(value: 'start', child: ListTile(leading: Icon(Icons.play_arrow, size: 20), title: Text('Start'), contentPadding: EdgeInsets.zero)),
         const PopupMenuItem<String>(value: 'restart', child: ListTile(leading: Icon(Icons.refresh, size: 20), title: Text('Restart'), contentPadding: EdgeInsets.zero)),
@@ -487,13 +530,16 @@ class _TasksPageState extends State<TasksPage> {
     final filteredTasks = widget.state.tasks.where((t) {
       if (_selectedGroup == 'deployed' && _isBaseTask(t)) return false;
       if (_selectedGroup == 'base' && !_isBaseTask(t)) return false;
-      if (_searchQuery.isEmpty) return true;
       final svc = widget.state.services.where((s) => s.id == t.serviceId).firstOrNull;
+      final effectiveRuntime = (t.runtime == 'unikernel' || (svc?.isUnikernel ?? false)) ? 'unikernel' : 'docker';
+      if (_selectedRuntimeFilter != 'all' && effectiveRuntime != _selectedRuntimeFilter) return false;
+      if (_searchQuery.isEmpty) return true;
       final stack = widget.state.stacks.where((s) => s.id == svc?.stackId).firstOrNull;
       final node = widget.state.nodes.where((n) => n.id == t.nodeId).firstOrNull;
       final q = _searchQuery.trim().toLowerCase();
 
       return t.id.toLowerCase().contains(q) ||
+          effectiveRuntime.contains(q) ||
           t.containerName.toLowerCase().contains(q) ||
           t.containerIp.toLowerCase().contains(q) ||
           t.status.toLowerCase().contains(q) ||
@@ -504,6 +550,7 @@ class _TasksPageState extends State<TasksPage> {
 
     return filteredTasks.map((t) {
       final svc = widget.state.services.where((s) => s.id == t.serviceId).firstOrNull;
+      final effectiveRuntime = (t.runtime == 'unikernel' || (svc?.isUnikernel ?? false)) ? 'unikernel' : 'docker';
       final stack = widget.state.stacks.where((s) => s.id == svc?.stackId).firstOrNull;
       final stackName = stack?.name ?? svc?.stackId ?? '-';
       final node = widget.state.nodes.where((n) => n.id == t.nodeId).firstOrNull;
@@ -512,6 +559,7 @@ class _TasksPageState extends State<TasksPage> {
       return PlutoRow(cells: {
         'checkbox': PlutoCell(value: ''),
         'task_id': PlutoCell(value: t.id),
+        'runtime': PlutoCell(value: effectiveRuntime),
         'service': PlutoCell(value: svc?.name ?? 'unknown'),
         'autoscale': PlutoCell(value: svc?.isAutoscalingEnabled == true ? 'enabled' : 'off'),
         'stack': PlutoCell(value: stackName),
@@ -567,9 +615,17 @@ class _TasksPageState extends State<TasksPage> {
           return Row(mainAxisSize: MainAxisSize.min, children: [
             SelectableText(t.id.length > 8 ? t.id.substring(0, 8) : t.id, style: const TextStyle(fontFamily: 'Courier New', fontSize: 13)),
             const SizedBox(width: 4),
-            IconButton(icon: const Icon(Icons.copy, size: 14), tooltip: 'Copy Container ID', padding: EdgeInsets.zero, constraints: const BoxConstraints(),
-              onPressed: () { ClipboardService.copy(t.id); _showSnackBar('Copied Container ID!'); }),
+            IconButton(icon: const Icon(Icons.copy, size: 14), tooltip: 'Copy Instance ID', padding: EdgeInsets.zero, constraints: const BoxConstraints(),
+              onPressed: () { ClipboardService.copy(t.id); _showSnackBar('Copied Instance ID!'); }),
           ]);
+        }),
+      PlutoColumn(title: 'RUNTIME', field: 'runtime', type: PlutoColumnType.text(), width: 135,
+        renderer: (ctx) {
+          final rt = ctx.cell.value?.toString() ?? 'docker';
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: RuntimeBadge(runtime: rt, showLabel: true, compact: true),
+          );
         }),
       PlutoColumn(title: 'SERVICE', field: 'service', type: PlutoColumnType.text(), width: 200,
         renderer: (ctx) {
@@ -984,8 +1040,16 @@ class _TasksPageState extends State<TasksPage> {
               Builder(builder: (context) {
                 final deployedTaskCount = widget.state.tasks.where((t) => !_isBaseTask(t)).length;
                 final baseTaskCount = widget.state.tasks.where((t) => _isBaseTask(t)).length;
+                final dockerTaskCount = widget.state.tasks.where((t) {
+                  final svc = widget.state.services.where((s) => s.id == t.serviceId).firstOrNull;
+                  return !(t.runtime == 'unikernel' || (svc?.isUnikernel ?? false));
+                }).length;
+                final unikernelTaskCount = widget.state.tasks.length - dockerTaskCount;
 
-                return Row(
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     SegmentedButton<String>(
                       segments: [
@@ -1013,12 +1077,34 @@ class _TasksPageState extends State<TasksPage> {
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
+                    SegmentedButton<String>(
+                      segments: [
+                        const ButtonSegment(value: 'all', label: Text('All Runtimes')),
+                        ButtonSegment(
+                          value: 'docker',
+                          icon: const RuntimeIcon(runtime: 'docker', size: 15),
+                          label: Text('Docker ($dockerTaskCount)'),
+                        ),
+                        ButtonSegment(
+                          value: 'unikernel',
+                          icon: const RuntimeIcon(runtime: 'unikernel', size: 15),
+                          label: Text('Unikernel ($unikernelTaskCount)'),
+                        ),
+                      ],
+                      selected: {_selectedRuntimeFilter},
+                      onSelectionChanged: (newSelection) {
+                        setState(() => _selectedRuntimeFilter = newSelection.first);
+                      },
+                      style: SegmentedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 280,
                       child: TextField(
                         controller: _searchController,
                         decoration: InputDecoration(
-                          hintText: 'Search containers, services, nodes, stacks...',
+                          hintText: 'Search containers, unikernels, nodes, stacks...',
                           prefixIcon: const Icon(Icons.search),
                           suffixIcon: _searchController.text.isNotEmpty
                               ? IconButton(
@@ -1053,7 +1139,7 @@ class _TasksPageState extends State<TasksPage> {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: PlutoGrid(
-                      key: ValueKey('tasks-grid-$_selectedGroup'),
+                      key: ValueKey('tasks-grid-$_selectedGroup-$_selectedRuntimeFilter'),
                       columns: columns,
                       rows: _getPlutoRows(theme),
                       createFooter: (stateManager) {

@@ -52,6 +52,7 @@ nav:
     - Terraform Multi-Cloud: terraform.md
   - Architecture & UI:
     - Architecture: architecture.md
+    - Unikernels & Hybrid Stacks: unikernel.md
     - Web UI Dashboard: web-ui.md
     - Storage & Backups (The Granaries): storage-backups.md
     - GlusterFS Multi-Node Storage: glusterfs.md

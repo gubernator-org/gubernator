@@ -45,17 +45,18 @@ var nodeLsCmd = &cobra.Command{
 		// Basic JSON parsing
 		var data struct {
 			Nodes []struct {
-				ID             string  `json:"id"`
-				IP             string  `json:"ip"`
-				Role           string  `json:"role"`
-				Status         string  `json:"status"`
-				CpuPercent     float64 `json:"cpu_percent"`
-				MemUsedBytes   uint64  `json:"mem_used_bytes"`
-				MemTotalBytes  uint64  `json:"mem_total_bytes"`
-				MemPercent     float64 `json:"mem_percent"`
-				DiskUsedBytes  uint64  `json:"disk_used_bytes"`
-				DiskTotalBytes uint64  `json:"disk_total_bytes"`
-				DiskPercent    float64 `json:"disk_percent"`
+				ID             string            `json:"id"`
+				IP             string            `json:"ip"`
+				Role           string            `json:"role"`
+				Status         string            `json:"status"`
+				Labels         map[string]string `json:"labels"`
+				CpuPercent     float64           `json:"cpu_percent"`
+				MemUsedBytes   uint64            `json:"mem_used_bytes"`
+				MemTotalBytes  uint64            `json:"mem_total_bytes"`
+				MemPercent     float64           `json:"mem_percent"`
+				DiskUsedBytes  uint64            `json:"disk_used_bytes"`
+				DiskTotalBytes uint64            `json:"disk_total_bytes"`
+				DiskPercent    float64           `json:"disk_percent"`
 			} `json:"nodes"`
 		}
 
@@ -82,8 +83,23 @@ var nodeLsCmd = &cobra.Command{
 
 		// Print nicely formatted table
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(w, "ID\tIP\tROLE\tSTATUS\tCPU\tMEMORY\tHOST DISK\t")
+		_, _ = fmt.Fprintln(w, "ID\tIP\tROLE\tSTATUS\tRUNTIMES\tCPU\tMEMORY\tHOST DISK\t")
 		for _, n := range data.Nodes {
+			var rts []string
+			if !strings.EqualFold(n.Labels["gbnt.node.runtime.docker"], "false") {
+				rts = append(rts, "docker")
+			}
+			if strings.EqualFold(n.Labels["gbnt.node.runtime.unikernel"], "true") {
+				ukLabel := "unikernel"
+				if strings.EqualFold(n.Labels["gbnt.node.unikernel.kvm"], "true") {
+					ukLabel += "(kvm)"
+				}
+				rts = append(rts, ukLabel)
+			}
+			rtStr := strings.Join(rts, ",")
+			if rtStr == "" {
+				rtStr = "-"
+			}
 			cpuStr := fmt.Sprintf("%.1f%%", n.CpuPercent)
 			memStr := "-"
 			if n.MemTotalBytes > 0 {
@@ -93,7 +109,7 @@ var nodeLsCmd = &cobra.Command{
 			if n.DiskTotalBytes > 0 {
 				diskStr = fmt.Sprintf("%.0f%% (%s / %s)", n.DiskPercent, formatBytes(n.DiskUsedBytes), formatBytes(n.DiskTotalBytes))
 			}
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", n.ID, n.IP, n.Role, n.Status, cpuStr, memStr, diskStr)
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", n.ID, n.IP, n.Role, n.Status, rtStr, cpuStr, memStr, diskStr)
 		}
 		_ = w.Flush()
 	},

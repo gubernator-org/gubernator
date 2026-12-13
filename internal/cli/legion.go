@@ -21,6 +21,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 	"github.com/gubernator-org/gubernator/internal/timesync"
+	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
 var legionCmd = &cobra.Command{
@@ -100,15 +101,19 @@ var legionJoinCmd = &cobra.Command{
 		// Detect the local outbound IP (best effort)
 		localIP := detectLocalIP()
 
+		joinLabels := map[string]string{
+			"gbnt.node.role":     "worker",
+			"gbnt.node.hostname": hostname,
+			"gbnt.node.arch":     db.DetectArch(),
+		}
+		caps := unikernel.DetectLocalCapabilities()
+		unikernel.PopulateRuntimeLabels(joinLabels, caps)
+
 		payload := map[string]interface{}{
-			"id":    nodeID,
-			"ip":    localIP,
-			"token": joinToken,
-			"labels": map[string]string{
-				"gbnt.node.role":     "worker",
-				"gbnt.node.hostname": hostname,
-				"gbnt.node.arch":     db.DetectArch(),
-			},
+			"id":           nodeID,
+			"ip":           localIP,
+			"token":        joinToken,
+			"labels":       joinLabels,
 			"caddy_status": caddy.Status(),
 			"caddyfile":    readLocalCaddyfile(),
 		}
@@ -222,10 +227,13 @@ var legionJoinCmd = &cobra.Command{
 		}()
 
 		sendHeartbeat := func(hbClient *http.Client) {
+			rtLabels := make(map[string]string)
+			unikernel.PopulateRuntimeLabels(rtLabels, unikernel.DetectLocalCapabilities())
 			hbPayload, _ := json.Marshal(map[string]interface{}{
-				"id":           nodeID,
-				"caddy_status": caddy.Status(),
-				"caddyfile":    readLocalCaddyfile(),
+				"id":             nodeID,
+				"caddy_status":   caddy.Status(),
+				"caddyfile":      readLocalCaddyfile(),
+				"runtime_labels": rtLabels,
 			})
 			req, err := http.NewRequest("POST", fmt.Sprintf("%s/v1/node/heartbeat", addr), bytes.NewBuffer(hbPayload))
 			if err != nil {
@@ -309,24 +317,31 @@ var legionJoinCmd = &cobra.Command{
 					Task struct {
 						ID            string `json:"id"`
 						Status        string `json:"status"`
+						Runtime       string `json:"runtime"`
 						ContainerIP   string `json:"container_ip"`
 						ContainerName string `json:"container_name"`
 					} `json:"task"`
-					Image       string   `json:"image"`
-					Ports       []string `json:"ports"`
-					Env         []string `json:"env"`
-					Volumes     []string `json:"volumes"`
-					DNS         []string `json:"dns"`
-					DnsSearch   []string `json:"dns_search"`
-					Command     string   `json:"command"`
-					Constraints []string `json:"constraints"`
+					Runtime         string              `json:"runtime"`
+					Image           string              `json:"image"`
+					Ports           []string            `json:"ports"`
+					Env             []string            `json:"env"`
+					Volumes         []string            `json:"volumes"`
+					DNS             []string            `json:"dns"`
+					DnsSearch       []string            `json:"dns_search"`
+					Command         string              `json:"command"`
+					Constraints     []string            `json:"constraints"`
+					UnikernelConfig *db.UnikernelConfig `json:"unikernel_config"`
 				} `json:"tasks"`
 			}
 
 			if err := json.NewDecoder(resp.Body).Decode(&data); err == nil {
 				activeTasks := make(map[string]bool)
+				activeUnikernels := make(map[string]bool)
 				for _, t := range data.Tasks {
 					activeTasks[t.Task.ID] = true
+					if t.Runtime == db.RuntimeUnikernel || t.Task.Runtime == db.RuntimeUnikernel {
+						activeUnikernels[unikernel.InstanceName(t.Task.ID)] = true
+					}
 				}
 
 				reportStatus := func(taskID, status, ip, containerName, errMsg string) {
@@ -351,6 +366,63 @@ var legionJoinCmd = &cobra.Command{
 				}
 
 				for i, t := range data.Tasks {
+					isUnikernel := t.Runtime == db.RuntimeUnikernel || t.Task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(t.Task.ContainerName)
+					if isUnikernel {
+						instanceName := t.Task.ContainerName
+						if instanceName == "" {
+							instanceName = unikernel.InstanceName(t.Task.ID)
+						}
+						st, sErr := unikernel.InspectStatus(instanceName)
+						if sErr == nil && st == "running" {
+							if t.Task.Status != "running" {
+								reportStatus(t.Task.ID, "running", t.Task.ContainerIP, instanceName, "")
+							}
+							continue
+						}
+						if t.Task.Status == "running" {
+							fmt.Printf("⚠️ Unikernel %s (%s) is not running. Attempting restart...\n", t.Task.ID, instanceName)
+							if rErr := unikernel.RestartInstance(instanceName); rErr != nil {
+								reportStatus(t.Task.ID, "dead", "", instanceName, fmt.Sprintf("unikernel exited and restart failed: %v", rErr))
+							} else {
+								reportStatus(t.Task.ID, "running", t.Task.ContainerIP, instanceName, "")
+							}
+							continue
+						}
+						if t.Task.Status == "pending" || t.Task.Status == "pulling" || t.Task.Status == "starting" {
+							fmt.Printf("Received Unikernel task %s (Image: %s). Booting...\n", t.Task.ID, t.Image)
+							reportStatus(t.Task.ID, "pulling", "", "", fmt.Sprintf("Pulling unikernel package %s...", t.Image))
+							if pErr := unikernel.PullImage(t.Image); pErr != nil {
+								reportStatus(t.Task.ID, "dead", "", "", fmt.Sprintf("unikernel pull failed: %v", pErr))
+								continue
+							}
+							reportStatus(t.Task.ID, "starting", "", "", "Booting unikernel microVM...")
+							ukCfg := unikernel.InstanceConfig{
+								TaskID:    t.Task.ID,
+								Image:     t.Image,
+								Ports:     t.Ports,
+								Env:       t.Env,
+								Volumes:   t.Volumes,
+								DNS:       t.DNS,
+								DnsSearch: t.DnsSearch,
+								Command:   t.Command,
+								Unikernel: t.UnikernelConfig,
+							}
+							name, ip, startErr := unikernel.StartInstance(ukCfg)
+							if startErr != nil {
+								reportStatus(t.Task.ID, "dead", "", "", fmt.Sprintf("unikernel start failed: %v", startErr))
+								continue
+							}
+							if ip == "" || ip == "127.0.0.1" {
+								ip = localIP
+							}
+							reportStatus(t.Task.ID, "running", ip, name, "")
+							data.Tasks[i].Task.Status = "running"
+							data.Tasks[i].Task.ContainerIP = ip
+							data.Tasks[i].Task.ContainerName = name
+						}
+						continue
+					}
+
 					containerName := t.Task.ContainerName
 					if containerName == "" {
 						containerName = "gbnt-" + t.Task.ID
@@ -494,13 +566,20 @@ var legionJoinCmd = &cobra.Command{
 						if containerName == "gbnt-manager" || containerName == "gbnt-worker" || containerName == "gbnt-coredns" || containerName == "gbnt-caddy" || strings.HasPrefix(containerName, "gbnt-monitor-") {
 							continue
 						}
-						// Extract task ID from name "gbnt-<taskID>"
+						// Extract task ID from name "gbnt-<taskID>" (skip unikernels managed separately)
+						if unikernel.IsUnikernelInstanceName(containerName) {
+							continue
+						}
 						taskID := strings.TrimPrefix(containerName, "gbnt-")
 						if !activeTasks[taskID] {
 							fmt.Printf("Reconciliation: stopping and removing orphaned container %s\n", containerName)
 							_ = docker.StopContainer(containerName)
 						}
 					}
+				}
+				// Reconcile and clean up orphaned gbnt-uk-* unikernel instances on this worker
+				if prunedUK := unikernel.PruneOrphanInstances(activeUnikernels); prunedUK > 0 {
+					fmt.Printf("Reconciliation: pruned %d orphaned unikernel instance(s)\n", prunedUK)
 				}
 
 				// Generate local Caddyfile for all running tasks on this worker node

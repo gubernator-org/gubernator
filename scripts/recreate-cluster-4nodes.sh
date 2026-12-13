@@ -84,6 +84,19 @@ for NODE in gbnt-manager gbnt-worker1 gbnt-worker2 gbnt-worker3; do
   multipass exec "$NODE" -- sudo systemctl enable --now glusterd
   multipass exec "$NODE" -- bash -c "curl -fsSL https://get.docker.com | sudo sh"
   multipass exec "$NODE" -- sudo usermod -aG docker ubuntu
+  if [ "${GBNT_INSTALL_UNIKERNEL:-1}" = "1" ]; then
+    echo "  🟠 Installing Unikernel runtime (QEMU + kraft) on $NODE..."
+    multipass exec "$NODE" -- sudo bash -c '
+      ARCH=$(uname -m)
+      if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+        apt-get install -y -qq qemu-system-arm qemu-utils iproute2 || true
+      else
+        apt-get install -y -qq qemu-system-x86 qemu-utils iproute2 || true
+      fi
+      command -v kraft >/dev/null 2>&1 || (curl -sSfL https://get.kraftkit.sh | sh) || true
+      mkdir -p /var/lib/gubernator/unikernels/images /var/lib/gubernator/unikernels/instances
+    '
+  fi
   multipass exec "$NODE" -- sudo mkdir -p /data/glusterfs/brick1 /var/contenedores
   multipass exec "$NODE" -- sudo chmod 0777 /data/glusterfs/brick1 /var/contenedores
 done

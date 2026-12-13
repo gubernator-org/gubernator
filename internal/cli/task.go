@@ -33,8 +33,12 @@ var taskLsCmd = &cobra.Command{
 		_ = json.NewDecoder(resp.Body).Decode(&tasks)
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(w, "ID\tNODE\tSERVICE\tSTATUS\tCPU (LIVE/LIMIT)\tMEMORY (LIVE/LIMIT)\tIP\tERROR")
+		_, _ = fmt.Fprintln(w, "ID\tRUNTIME\tNODE\tSERVICE\tSTATUS\tCPU (LIVE/LIMIT)\tMEMORY (LIVE/LIMIT)\tIP\tERROR")
 		for _, t := range tasks {
+			rt := t.Runtime
+			if rt == "" {
+				rt = db.RuntimeDocker
+			}
 			errStr := t.Error
 			if len(errStr) > 40 {
 				errStr = errStr[:37] + "..."
@@ -67,7 +71,7 @@ var taskLsCmd = &cobra.Command{
 			if len(sID) > 8 {
 				sID = sID[:8]
 			}
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", tID, t.NodeID, sID, t.Status, cpuStr, memStr, t.ContainerIP, errStr)
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", tID, rt, t.NodeID, sID, t.Status, cpuStr, memStr, t.ContainerIP, errStr)
 		}
 		_ = w.Flush()
 	},

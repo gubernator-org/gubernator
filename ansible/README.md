@@ -114,6 +114,9 @@ You can run specific parts of the provisioning using Ansible tags:
 # Only prepare system prerequisites and Docker on all nodes:
 ansible-playbook -i inventory.ini site.yml --tags bootstrap,docker
 
+# Only install and configure the Unikernel Engine (Unikraft / QEMU / KVM + gbnt-uk0 bridge):
+ansible-playbook -i inventory.ini site.yml --tags unikernel
+
 # Deploy GlusterFS 3-Way Replicated Cluster Storage:
 ansible-playbook -i inventory.ini glusterfs.yml
 
@@ -132,7 +135,7 @@ You can customize cluster behavior in [`group_vars/all.yml`](file:///Users/mario
 
 ```yaml
 # Target version to install
-gbnt_version: "v2.21.3"
+gbnt_version: "v5.0.0"
 
 # Installation paths
 gbnt_install_path: "/usr/local/bin/gbnt"
@@ -145,7 +148,21 @@ gbnt_api_token: "your-custom-secret-token"
 enable_wave_scope: true
 enable_sre_monitoring: true
 enable_firewall_rules: true
+
+# Unikernel Runtime Engine (Unikraft / QEMU / KVM)
+enable_unikernel: true
+unikernel_driver: "kraft"
+unikernel_bridge: "gbnt-uk0"
+unikernel_bridge_ip: "10.200.0.1/24"
+unikernel_state_dir: "/var/lib/gubernator/unikernels"
 ```
+
+### 🟠 Unikernel Engine Provisioning (`roles/unikernel`)
+Running `site.yml` (or `--tags unikernel`) installs the Unikernel engine alongside Docker CE on every Manager & Worker node:
+* Installs QEMU (`qemu-system-x86`/`qemu-system-arm` on Debian/Ubuntu, `qemu-kvm` on RHEL/Fedora), bridge utilities, and the Unikraft `kraft` CLI (`/usr/local/bin/kraft`).
+* Persists and loads KVM/TUN/vhost modules (`/etc/modules-load.d/gubernator-unikernel.conf`), adds `docker_users` to `kvm`, and gracefully falls back to QEMU TCG (`--no-kvm`) in nested/VM environments without `/dev/kvm`.
+* Creates `/var/lib/gubernator/unikernels` and brings up `gbnt-unikernel-net.service` (`gbnt-uk0` bridge `10.200.0.1/24`).
+* Exports `GBNT_UNIKERNEL_*` variables inside `gbnt-manager.service` and `gbnt-worker.service` so Gubernator advertises `gbnt.node.runtime.unikernel=true` automatically.
 
 ---
 

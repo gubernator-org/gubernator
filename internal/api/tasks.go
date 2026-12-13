@@ -18,15 +18,17 @@ type TaskResponse struct {
 }
 
 type TaskWithImage struct {
-	Task        db.Task  `json:"task"`
-	Image       string   `json:"image"`
-	Ports       []string `json:"ports"`
-	Env         []string `json:"env"`
-	Volumes     []string `json:"volumes"`
-	DNS         []string `json:"dns"`
-	DnsSearch   []string `json:"dns_search"`
-	Command     string   `json:"command"`
-	Constraints []string `json:"constraints"`
+	Task            db.Task             `json:"task"`
+	Runtime         string              `json:"runtime"`
+	Image           string              `json:"image"`
+	Ports           []string            `json:"ports"`
+	Env             []string            `json:"env"`
+	Volumes         []string            `json:"volumes"`
+	DNS             []string            `json:"dns"`
+	DnsSearch       []string            `json:"dns_search"`
+	Command         string              `json:"command"`
+	Constraints     []string            `json:"constraints"`
+	UnikernelConfig *db.UnikernelConfig `json:"unikernel_config,omitempty"`
 }
 
 // NodeTasksHandler Get assigned tasks for a node.
@@ -90,16 +92,26 @@ func NodeTasksHandler(c *gin.Context) {
 			env = append(env, fmt.Sprintf("GBNT_SERVICE_NAME=%s", svc.Name))
 		}
 
+		taskRuntime := t.Runtime
+		if taskRuntime == "" {
+			taskRuntime = svc.Runtime
+		}
+		if taskRuntime == "" {
+			taskRuntime = db.RuntimeDocker
+		}
+
 		response = append(response, TaskWithImage{
-			Task:        t,
-			Image:       svc.Image,
-			Ports:       svc.Ports,
-			Env:         env,
-			Volumes:     svc.Volumes,
-			DNS:         svc.DNS,
-			DnsSearch:   svc.DnsSearch,
-			Command:     svc.Command,
-			Constraints: svc.Constraints,
+			Task:            t,
+			Runtime:         taskRuntime,
+			Image:           svc.Image,
+			Ports:           svc.Ports,
+			Env:             env,
+			Volumes:         svc.Volumes,
+			DNS:             svc.DNS,
+			DnsSearch:       svc.DnsSearch,
+			Command:         svc.Command,
+			Constraints:     svc.Constraints,
+			UnikernelConfig: svc.UnikernelConfig,
 		})
 	}
 

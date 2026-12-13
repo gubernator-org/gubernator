@@ -118,3 +118,15 @@ variable "storage_subnet_prefix" {
   default     = "10.10.100"
 }
 
+
+variable "enable_unikernel" {
+  description = "Enable Unikernel runtime engine provisioning (Unikraft / QEMU / KVM)"
+  type        = bool
+  default     = true
+}
+
+variable "unikernel_driver" {
+  description = "Default Unikernel runtime driver (kraft | firecracker)"
+  type        = string
+  default     = "kraft"
+}

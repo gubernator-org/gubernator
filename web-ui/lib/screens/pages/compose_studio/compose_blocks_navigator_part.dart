@@ -6,6 +6,7 @@ extension _ComposeBlocksNavigatorExt on _ComposeStudioPageState {
     final lines = yaml.split('\n');
     final blockLines = <String, List<int>>{
       'docker': [],
+      'unikernel': [],
       'resources': [],
       'autoscale': [],
       'caddy': [],
@@ -18,6 +19,7 @@ extension _ComposeBlocksNavigatorExt on _ComposeStudioPageState {
 
     final summaries = <String, String>{
       'docker': '',
+      'unikernel': '',
       'resources': '',
       'autoscale': '',
       'caddy': '',
@@ -48,6 +50,21 @@ extension _ComposeBlocksNavigatorExt on _ComposeStudioPageState {
         blockLines['docker']!.add(lineNum);
         if (trimmed.startsWith('image:') && summaries['docker']!.isEmpty) {
           summaries['docker'] = trimmed.replaceFirst('image:', '').trim();
+        }
+      }
+
+      // Unikernel Only
+      if (trimmed.contains('gbnt.unikernel.') ||
+          trimmed.contains('x-gbnt-runtime:') ||
+          (trimmed.startsWith('runtime:') && trimmed.contains('unikernel')) ||
+          trimmed.contains('gbnt.runtime=unikernel') ||
+          trimmed.contains('gbnt.runtime: unikernel') ||
+          trimmed.contains('unikraft.org/')) {
+        blockLines['unikernel']!.add(lineNum);
+        if (trimmed.contains('gbnt.unikernel.plat=') && summaries['unikernel']!.isEmpty) {
+          summaries['unikernel'] = trimmed.split('=').last.replaceAll('"', '').trim().toUpperCase();
+        } else if (summaries['unikernel']!.isEmpty) {
+          summaries['unikernel'] = 'Unikernel';
         }
       }
 
@@ -157,6 +174,7 @@ extension _ComposeBlocksNavigatorExt on _ComposeStudioPageState {
 
     final configs = [
       ('docker', 'Docker Core', Icons.view_in_ar, const Color(0xFF38BDF8)),
+      ('unikernel', 'Unikernel Only', Icons.memory, const Color(0xFFF97316)),
       ('resources', 'Resources', Icons.speed, const Color(0xFF10B981)),
       ('autoscale', 'Autoscale', Icons.bolt, const Color(0xFFA855F7)),
       ('caddy', 'Load Balancing', Icons.public, const Color(0xFF8B5CF6)),

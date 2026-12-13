@@ -14,6 +14,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/examples"
+	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
 const localManagerNodeID = "node-local-manager"
@@ -86,8 +87,13 @@ func startLocalExecutor(ctx context.Context) {
 	}
 }
 
-// executeRemoteWorkerTask connects via SSH to the Centurion worker and starts the container.
+// executeRemoteWorkerTask connects via SSH to the Centurion worker and starts the container or unikernel.
 func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
+	isUnikernel := svc.Runtime == db.RuntimeUnikernel || task.Runtime == db.RuntimeUnikernel
+	if isUnikernel {
+		executeRemoteWorkerUnikernelTask(task, svc, node)
+		return
+	}
 	containerName := "gbnt-" + task.ID
 	slog.Info("proactively dispatching container to worker via SSH", "task_id", task.ID[:8], "node", node.ID, "ip", node.IP, "image", svc.Image)
 
@@ -306,8 +312,95 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	}()
 }
 
-// executeTask pulls the image and starts the container for a given task+service.
+// executeRemoteWorkerUnikernelTask boots a unikernel instance on a remote Centurion worker via SSH.
+func executeRemoteWorkerUnikernelTask(task db.Task, svc db.Service, node db.Node) {
+	instanceName := unikernel.InstanceName(task.ID)
+	slog.Info("proactively dispatching unikernel to worker via SSH", "task_id", task.ID[:8], "node", node.ID, "ip", node.IP, "image", svc.Image)
+
+	sshArgs := []string{"-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10"}
+	keyCandidates := []string{
+		"/root/.ssh/id_ed25519", "/root/.ssh/id_rsa",
+		"/data/id_ed25519", "/data/id_rsa",
+		"/data/ssh/id_ed25519", "/data/ssh/id_rsa",
+	}
+	for _, k := range keyCandidates {
+		if _, err := os.Stat(k); err == nil {
+			sshArgs = append(sshArgs, "-i", k)
+			break
+		}
+	}
+
+	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+		"status": "starting",
+		"error":  fmt.Sprintf("Worker node %s: booting unikernel...", node.ID),
+	})
+
+	var stack db.Stack
+	var cleanStackName string
+	if err := db.DB.First(&stack, "id = ?", svc.StackID).Error; err == nil {
+		cleanStackName = aqueducts.SanitizeDNSLabel(stack.Name)
+	}
+
+	ukCfg := unikernel.InstanceConfig{
+		TaskID:      task.ID,
+		Image:       svc.Image,
+		Ports:       svc.Ports,
+		Env:         svc.Env,
+		Volumes:     svc.Volumes,
+		DNS:         svc.DNS,
+		DnsSearch:   svc.DnsSearch,
+		Command:     svc.Command,
+		CpuLimit:    svc.CpuLimit,
+		MemoryLimit: svc.MemoryLimit,
+		ServiceName: aqueducts.SanitizeDNSLabel(svc.Name),
+		StackName:   cleanStackName,
+		Unikernel:   svc.UnikernelConfig,
+	}
+
+	startCmdStr := unikernel.RemoteStartCommand(ukCfg, instanceName)
+	runSSHArgs := append(append([]string{}, sshArgs...), fmt.Sprintf("ubuntu@%s", node.IP), startCmdStr)
+	var runStdout, runStderr bytes.Buffer
+	startCmd := exec.Command("ssh", runSSHArgs...)
+	startCmd.Stdout = &runStdout
+	startCmd.Stderr = &runStderr
+	if err := startCmd.Run(); err != nil {
+		errMsg := strings.TrimSpace(runStderr.String())
+		if errMsg == "" {
+			errMsg = strings.TrimSpace(runStdout.String())
+		}
+		if errMsg == "" {
+			errMsg = err.Error()
+		}
+		slog.Error("failed to start unikernel on worker via SSH", "task_id", task.ID[:8], "err", errMsg)
+		db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+			"status": "dead",
+			"error":  fmt.Sprintf("Worker node %s unikernel boot failed: %s", node.ID, errMsg),
+		})
+		return
+	}
+
+	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+		"status":         "running",
+		"runtime":        db.RuntimeUnikernel,
+		"container_ip":   node.IP,
+		"container_name": instanceName,
+		"cpu_limit":      svc.CpuLimit,
+		"memory_limit":   svc.MemoryLimit,
+		"error":          "",
+	})
+
+	go func() {
+		aqueducts.GenerateHostsFile()
+		aqueducts.GenerateCaddyfile()
+	}()
+}
+
+// executeTask pulls the image and starts the container or unikernel for a given task+service.
 func executeTask(task db.Task, svc db.Service) {
+	if svc.Runtime == db.RuntimeUnikernel || task.Runtime == db.RuntimeUnikernel {
+		executeUnikernelTask(task, svc)
+		return
+	}
 	fmt.Printf("[Executor] Task %s: pulling image %s...\n", task.ID[:8], svc.Image)
 	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
 		"status": "pulling",
@@ -403,18 +496,90 @@ func executeTask(task db.Task, svc db.Service) {
 	}()
 }
 
-// StopTaskOnNode stops and removes a container on its assigned node (local manager or remote worker via SSH).
+// executeUnikernelTask pulls the unikernel package and boots the local unikernel instance.
+func executeUnikernelTask(task db.Task, svc db.Service) {
+	fmt.Printf("[Executor] Unikernel Task %s: pulling package %s...\n", task.ID[:8], svc.Image)
+	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+		"status":  "pulling",
+		"runtime": db.RuntimeUnikernel,
+		"error":   fmt.Sprintf("Pulling unikernel image %s...", svc.Image),
+	})
+
+	if err := unikernel.PullImage(svc.Image); err != nil {
+		fmt.Printf("[Executor] Unikernel Task %s: pull failed: %v\n", task.ID[:8], err)
+		db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{"status": "dead", "error": fmt.Sprintf("unikernel pull failed: %v", err)})
+		return
+	}
+
+	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+		"status": "starting",
+		"error":  "Booting unikernel microVM...",
+	})
+
+	var stack db.Stack
+	var cleanStackName string
+	if err := db.DB.First(&stack, "id = ?", svc.StackID).Error; err == nil {
+		cleanStackName = aqueducts.SanitizeDNSLabel(stack.Name)
+	}
+
+	cfg := unikernel.InstanceConfig{
+		TaskID:      task.ID,
+		Image:       svc.Image,
+		Ports:       svc.Ports,
+		Env:         svc.Env,
+		Volumes:     svc.Volumes,
+		DNS:         svc.DNS,
+		DnsSearch:   svc.DnsSearch,
+		Command:     svc.Command,
+		CpuLimit:    svc.CpuLimit,
+		MemoryLimit: svc.MemoryLimit,
+		ServiceName: aqueducts.SanitizeDNSLabel(svc.Name),
+		StackName:   cleanStackName,
+		Unikernel:   svc.UnikernelConfig,
+	}
+
+	instanceName, ip, err := unikernel.StartInstance(cfg)
+	if err != nil {
+		fmt.Printf("[Executor] Unikernel Task %s: start failed: %v\n", task.ID[:8], err)
+		db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{"status": "dead", "error": fmt.Sprintf("unikernel boot failed: %v", err)})
+		return
+	}
+
+	fmt.Printf("[Executor] Unikernel Task %s: instance %s running (IP: %s)\n", task.ID[:8], instanceName, ip)
+	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+		"status":         "running",
+		"runtime":        db.RuntimeUnikernel,
+		"container_ip":   ip,
+		"container_name": instanceName,
+		"error":          "",
+	})
+
+	go func() {
+		aqueducts.GenerateHostsFile()
+		aqueducts.GenerateCaddyfile()
+	}()
+}
+
+// StopTaskOnNode stops and removes a container or unikernel on its assigned node (local manager or remote worker via SSH).
 func StopTaskOnNode(task db.Task) error {
+	isUnikernel := task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
 	containerName := task.ContainerName
 	if containerName == "" {
 		if len(task.ID) >= 8 {
-			containerName = "gbnt-" + task.ID
+			if isUnikernel {
+				containerName = unikernel.InstanceName(task.ID)
+			} else {
+				containerName = "gbnt-" + task.ID
+			}
 		} else {
 			return nil
 		}
 	}
 
 	if task.NodeID == localManagerNodeID || task.NodeID == "" || strings.Contains(strings.ToLower(task.NodeID), "manager") {
+		if isUnikernel {
+			return unikernel.RemoveInstance(containerName)
+		}
 		_ = docker.StopContainer(containerName)
 		_ = exec.Command("docker", "rm", "-f", containerName).Run()
 		return nil
@@ -441,9 +606,15 @@ func StopTaskOnNode(task db.Task) error {
 			}
 		}
 		stopCmd := fmt.Sprintf("sudo docker rm -f %s 2>/dev/null || true", containerName)
+		if isUnikernel {
+			stopCmd = unikernel.RemoteStopCommand(containerName)
+		}
 		stopSSHArgs := append(append([]string{}, sshArgs...), fmt.Sprintf("ubuntu@%s", targetNode.IP), stopCmd)
 		_ = exec.Command("ssh", stopSSHArgs...).Run()
 	} else {
+		if isUnikernel {
+			return unikernel.RemoveInstance(containerName)
+		}
 		_ = docker.StopContainer(containerName)
 		_ = exec.Command("docker", "rm", "-f", containerName).Run()
 	}

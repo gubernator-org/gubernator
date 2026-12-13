@@ -68,3 +68,21 @@ variable "disk_size_gb" {
   type        = number
   default     = 30
 }
+
+variable "enable_unikernel" {
+  description = "Enable Unikernel runtime engine provisioning (Unikraft / QEMU / KVM)"
+  type        = bool
+  default     = true
+}
+
+variable "unikernel_driver" {
+  description = "Default Unikernel runtime driver (kraft | firecracker)"
+  type        = string
+  default     = "kraft"
+}
+
+variable "enable_nested_virtualization" {
+  description = "Enable nested hardware KVM virtualization on Compute Engine N2/C2 instances"
+  type        = bool
+  default     = false
+}

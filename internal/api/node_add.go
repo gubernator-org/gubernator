@@ -14,9 +14,10 @@ import (
 )
 
 type AddNodeRequest struct {
-	Host     string `json:"host" binding:"required"`
-	User     string `json:"user" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	Host            string `json:"host" binding:"required"`
+	User            string `json:"user" binding:"required"`
+	Password        string `json:"password" binding:"required"`
+	EnableUnikernel *bool  `json:"enableUnikernel"`
 }
 
 // detectLocalIP returns the preferred outbound IP of this machine
@@ -78,10 +79,46 @@ func NodeAddHandler(c *gin.Context) {
 	}
 	defer func() { _ = session.Close() }()
 
+	enableUnikernel := req.EnableUnikernel == nil || *req.EnableUnikernel
+	unikernelSetup := ""
+	unikernelEnvFlags := `-e GBNT_UNIKERNEL_ENABLED=false`
+	if enableUnikernel {
+		unikernelSetup = `
+		if ! command -v qemu-system-x86_64 >/dev/null 2>&1 && ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
+			if command -v apt-get >/dev/null 2>&1; then
+				ARCH=$(uname -m)
+				if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+					sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-arm qemu-utils iproute2 || true
+				else
+					sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils iproute2 || true
+				fi
+			elif command -v dnf >/dev/null 2>&1; then
+				sudo dnf install -y -q qemu-kvm qemu-img iproute || true
+			fi
+		fi
+		if ! command -v kraft >/dev/null 2>&1; then
+			curl -sSfL https://get.kraftkit.sh | sudo sh || true
+		fi
+		sudo mkdir -p /var/lib/gubernator/unikernels/images /var/lib/gubernator/unikernels/instances
+		`
+		unikernelEnvFlags = `-e GBNT_UNIKERNEL_ENABLED=true -e GBNT_UNIKERNEL_DRIVER=kraft -e GBNT_UNIKERNEL_DIR=/var/lib/gubernator/unikernels`
+	}
+
 	script := fmt.Sprintf(`
 		set -e
 		if ! command -v docker > /dev/null; then
 			curl -fsSL https://get.docker.com | sudo sh
+		fi
+		%s
+		UK_MOUNTS=""
+		if [ -d /var/lib/gubernator/unikernels ]; then
+			UK_MOUNTS="$UK_MOUNTS -v /var/lib/gubernator/unikernels:/var/lib/gubernator/unikernels"
+		fi
+		if [ -x /usr/local/bin/kraft ]; then
+			UK_MOUNTS="$UK_MOUNTS -v /usr/local/bin/kraft:/usr/local/bin/kraft:ro"
+		fi
+		if [ -e /dev/kvm ]; then
+			UK_MOUNTS="$UK_MOUNTS --device /dev/kvm:/dev/kvm"
 		fi
 		sudo docker rm -f gbnt-worker || true
 		sudo docker run -d --name gbnt-worker \
@@ -89,9 +126,11 @@ func NodeAddHandler(c *gin.Context) {
 			--restart unless-stopped \
 			-v /var/run/docker.sock:/var/run/docker.sock \
 			-v /data:/data \
+			$UK_MOUNTS \
+			%s \
 			cloudresources/gubernator:latest \
 			legion join --token %s --manager http://%s:4000 --api-token %s
-	`, joinToken, managerIP, apiToken)
+	`, unikernelSetup, unikernelEnvFlags, joinToken, managerIP, apiToken)
 
 	out, err := session.CombinedOutput(script)
 	if err != nil {

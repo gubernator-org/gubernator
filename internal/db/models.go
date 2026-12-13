@@ -74,42 +74,82 @@ type ClusterConfig struct {
 	ClusterDomain string `gorm:"type:varchar(255);default:'gbnt.local'" json:"cluster_domain"` // Base internal DNS domain (default: "gbnt.local")
 }
 
-// Stack represents a deployed docker-compose environment.
+// Runtime identifiers for Dual-Runtime (Docker + Unikernel + Hybrid) orchestration.
+const (
+	RuntimeDocker    = "docker"
+	RuntimeUnikernel = "unikernel"
+	RuntimeHybrid    = "hybrid"
+)
+
+// UnikernelConfig holds unikernel-specific VMM and boot parameters parsed from Compose.
+type UnikernelConfig struct {
+	Driver      string   `json:"driver,omitempty"`       // default "kraft"
+	Platform    string   `json:"platform,omitempty"`     // "qemu", "fc" (firecracker), "xen"
+	Arch        string   `json:"arch,omitempty"`         // "x86_64", "arm64"
+	VCPUs       int      `json:"vcpus,omitempty"`        // default 1
+	Memory      string   `json:"memory,omitempty"`       // e.g. "256M", "512M"
+	KVM         string   `json:"kvm,omitempty"`          // "auto", "true", "false"
+	Kernel      string   `json:"kernel,omitempty"`       // optional explicit kernel image path
+	Initrd      string   `json:"initrd,omitempty"`       // optional initrd/cpio path
+	RootfsType  string   `json:"rootfs_type,omitempty"`  // "initrd", "9pfs", "virtiofs", "erofs"
+	NetworkMode string   `json:"network_mode,omitempty"` // "bridge", "tap", "user"
+	Args        []string `json:"args,omitempty"`         // extra kernel/app boot args
+}
+
+// Stack represents a deployed docker-compose environment (Docker, Unikernel, or Hybrid).
 type Stack struct {
 	ID             string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
 	Name           string    `gorm:"type:varchar(255);not null" json:"name"`
 	RawComposeFile string    `gorm:"type:text" json:"raw_compose_file"`
 	NodeID         string    `gorm:"type:varchar(255);index" json:"node_id"` // Host/Centurion where this stack is deployed
+	Runtime        string    `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+func (st *Stack) BeforeSave(_ *gorm.DB) error {
+	if st.Runtime == "" {
+		st.Runtime = RuntimeDocker
+	}
+	return nil
+}
+
+func (st *Stack) AfterFind(_ *gorm.DB) error {
+	if st.Runtime == "" {
+		st.Runtime = RuntimeDocker
+	}
+	return nil
+}
+
 // Service represents a specific service defined inside a Stack.
 type Service struct {
-	ID                string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
-	StackID           string    `gorm:"type:varchar(255);index;not null" json:"stack_id"`
-	Name              string    `gorm:"type:varchar(255);not null" json:"name"`
-	Image             string    `gorm:"type:varchar(255);not null" json:"image"`
-	DesiredReplicas   int       `json:"desired_replicas"`
-	ConstraintsRaw    []byte    `gorm:"type:json" json:"-"`
-	Constraints       []string  `gorm:"-" json:"constraints"`
-	PortsRaw          []byte    `gorm:"type:json" json:"-"`
-	Ports             []string  `gorm:"-" json:"ports"` // e.g. ["8080:80", "443:443"]
-	EnvRaw            []byte    `gorm:"type:json" json:"-"`
-	Env               []string  `gorm:"-" json:"env"` // e.g. ["FOO=bar"]
-	VolumesRaw        []byte    `gorm:"type:json" json:"-"`
-	Volumes           []string  `gorm:"-" json:"volumes"` // e.g. ["/host:/container"]
-	DNSRaw            []byte    `gorm:"type:json" json:"-"`
-	DNS               []string  `gorm:"-" json:"dns"` // e.g. ["192.168.252.39"]
-	DnsSearchRaw      []byte    `gorm:"type:json" json:"-"`
-	DnsSearch         []string  `gorm:"-" json:"dns_search"` // e.g. ["gbnt.local", "gbnt"]
-	Command           string    `gorm:"type:text" json:"command"`
-	CpuLimit          string    `gorm:"type:varchar(50)" json:"cpu_limit"`
-	MemoryLimit       string    `gorm:"type:varchar(50)" json:"memory_limit"`
-	CpuReservation    string    `gorm:"type:varchar(50)" json:"cpu_reservation"`
-	MemoryReservation string    `gorm:"type:varchar(50)" json:"memory_reservation"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	ID                 string           `gorm:"primaryKey;type:varchar(255)" json:"id"`
+	StackID            string           `gorm:"type:varchar(255);index;not null" json:"stack_id"`
+	Name               string           `gorm:"type:varchar(255);not null" json:"name"`
+	Image              string           `gorm:"type:varchar(255);not null" json:"image"`
+	Runtime            string           `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
+	UnikernelConfigRaw []byte           `gorm:"type:json" json:"-"`
+	UnikernelConfig    *UnikernelConfig `gorm:"-" json:"unikernel_config,omitempty"`
+	DesiredReplicas    int              `json:"desired_replicas"`
+	ConstraintsRaw     []byte           `gorm:"type:json" json:"-"`
+	Constraints        []string         `gorm:"-" json:"constraints"`
+	PortsRaw           []byte           `gorm:"type:json" json:"-"`
+	Ports              []string         `gorm:"-" json:"ports"` // e.g. ["8080:80", "443:443"]
+	EnvRaw             []byte           `gorm:"type:json" json:"-"`
+	Env                []string         `gorm:"-" json:"env"` // e.g. ["FOO=bar"]
+	VolumesRaw         []byte           `gorm:"type:json" json:"-"`
+	Volumes            []string         `gorm:"-" json:"volumes"` // e.g. ["/host:/container"]
+	DNSRaw             []byte           `gorm:"type:json" json:"-"`
+	DNS                []string         `gorm:"-" json:"dns"` // e.g. ["192.168.252.39"]
+	DnsSearchRaw       []byte           `gorm:"type:json" json:"-"`
+	DnsSearch          []string         `gorm:"-" json:"dns_search"` // e.g. ["gbnt.local", "gbnt"]
+	Command            string           `gorm:"type:text" json:"command"`
+	CpuLimit           string           `gorm:"type:varchar(50)" json:"cpu_limit"`
+	MemoryLimit        string           `gorm:"type:varchar(50)" json:"memory_limit"`
+	CpuReservation     string           `gorm:"type:varchar(50)" json:"cpu_reservation"`
+	MemoryReservation  string           `gorm:"type:varchar(50)" json:"memory_reservation"`
+	CreatedAt          time.Time        `json:"created_at"`
+	UpdatedAt          time.Time        `json:"updated_at"`
 }
 
 // SLONotificationConfig stores alert delivery channels (Email/SMTP, Webhook) for SLO failures.
@@ -129,11 +169,12 @@ type SLONotificationConfig struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
-// Task represents a running container instance of a Service assigned to a Node.
+// Task represents a running container or unikernel instance of a Service assigned to a Node.
 type Task struct {
 	ID                string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
 	ServiceID         string    `gorm:"type:varchar(255);index;not null" json:"service_id"`
 	NodeID            string    `gorm:"type:varchar(255);index;not null" json:"node_id"`
+	Runtime           string    `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
 	Status            string    `gorm:"type:varchar(50);not null" json:"status"` // "pending", "running", "dead"
 	ContainerIP       string    `gorm:"type:varchar(50)" json:"container_ip"`
 	ContainerName     string    `gorm:"type:varchar(255)" json:"container_name"`
@@ -148,7 +189,24 @@ type Task struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
+func (t *Task) BeforeSave(_ *gorm.DB) error {
+	if t.Runtime == "" {
+		t.Runtime = RuntimeDocker
+	}
+	return nil
+}
+
+func (t *Task) AfterFind(_ *gorm.DB) error {
+	if t.Runtime == "" {
+		t.Runtime = RuntimeDocker
+	}
+	return nil
+}
+
 func (s *Service) BeforeSave(_ *gorm.DB) (err error) {
+	if s.Runtime == "" {
+		s.Runtime = RuntimeDocker
+	}
 	marshalField := func(v interface{}, nilVal []byte) []byte {
 		if v == nil {
 			return nilVal
@@ -162,10 +220,18 @@ func (s *Service) BeforeSave(_ *gorm.DB) (err error) {
 	s.VolumesRaw = marshalField(s.Volumes, []byte("[]"))
 	s.DNSRaw = marshalField(s.DNS, []byte("[]"))
 	s.DnsSearchRaw = marshalField(s.DnsSearch, []byte("[]"))
+	if s.UnikernelConfig != nil {
+		s.UnikernelConfigRaw = marshalField(s.UnikernelConfig, []byte("{}"))
+	} else {
+		s.UnikernelConfigRaw = nil
+	}
 	return nil
 }
 
 func (s *Service) AfterFind(_ *gorm.DB) (err error) {
+	if s.Runtime == "" {
+		s.Runtime = RuntimeDocker
+	}
 	unmarshal := func(raw []byte, out interface{}) {
 		if len(raw) > 0 {
 			_ = json.Unmarshal(raw, out)
@@ -177,6 +243,12 @@ func (s *Service) AfterFind(_ *gorm.DB) (err error) {
 	unmarshal(s.VolumesRaw, &s.Volumes)
 	unmarshal(s.DNSRaw, &s.DNS)
 	unmarshal(s.DnsSearchRaw, &s.DnsSearch)
+	if len(s.UnikernelConfigRaw) > 0 && string(s.UnikernelConfigRaw) != "null" && string(s.UnikernelConfigRaw) != "{}" {
+		var uk UnikernelConfig
+		if err := json.Unmarshal(s.UnikernelConfigRaw, &uk); err == nil {
+			s.UnikernelConfig = &uk
+		}
+	}
 	if s.Constraints == nil {
 		s.Constraints = make([]string, 0)
 	}

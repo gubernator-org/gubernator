@@ -11,6 +11,7 @@ import '../../services/api_service.dart';
 import '../../utils/clipboard_service.dart';
 import '../../utils/compose_smart_merger.dart';
 import '../../widgets/compose_autocomplete.dart';
+import '../../widgets/common_widgets.dart';
 import '../../widgets/server_stack_picker_dialog.dart';
 import '../../widgets/poc_examples_dialog.dart';
 import '../../widgets/port_conflict_dialog.dart';
@@ -1016,6 +1017,14 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
                               style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF58A6FF)),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _codeController,
+                            builder: (context, val, _) {
+                              final stackRt = ComposeSmartMerger.detectStackRuntime(val.text);
+                              return RuntimeBadge(runtime: stackRt, showLabel: true, compact: true);
+                            },
+                          ),
                         ],
                       ),
                       const SizedBox(height: 2),
@@ -1167,6 +1176,53 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
                         if (val != null) setState(() => _selectedNode = val);
                       },
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _codeController,
+                    builder: (context, val, _) {
+                      final targetSvc = _effectiveTargetService;
+                      final currentSvcRt = targetSvc.isNotEmpty
+                          ? ComposeSmartMerger.detectServiceRuntime(val.text, targetSvc)
+                          : 'docker';
+                      return Tooltip(
+                        message: targetSvc.isEmpty
+                            ? 'Define a service to select its runtime'
+                            : 'Runtime for service "$targetSvc" (Docker or Unikernel)',
+                        child: SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(
+                              value: 'docker',
+                              icon: RuntimeIcon(runtime: 'docker', size: 15),
+                              label: Text('Docker'),
+                            ),
+                            ButtonSegment(
+                              value: 'unikernel',
+                              icon: RuntimeIcon(runtime: 'unikernel', size: 15),
+                              label: Text('Unikernel'),
+                            ),
+                          ],
+                          selected: {currentSvcRt},
+                          onSelectionChanged: targetSvc.isEmpty
+                              ? null
+                              : (sel) {
+                                  final nextRt = sel.first;
+                                  _applySmartMerge(ComposeSmartMerger.setServiceRuntime(
+                                    _codeController.text,
+                                    _codeController.selection.baseOffset,
+                                    nextRt,
+                                    targetServiceName: targetSvc,
+                                  ));
+                                  if (nextRt == 'unikernel') {
+                                    setState(() => _activeCopilotTab = 'unikernel');
+                                  }
+                                },
+                          style: SegmentedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(width: 14),
                   Container(height: 24, width: 1, color: theme.dividerColor),

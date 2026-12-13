@@ -1378,4 +1378,187 @@ class ComposeSmartMerger {
 
     return null;
   }
+
+  /// Detects the top-level `x-gbnt-runtime` or `x-runtime` hint in the Compose YAML.
+  static String _detectTopLevelRuntimeHint(List<String> lines) {
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed.startsWith('#') || trimmed.isEmpty) continue;
+      if (line.startsWith(' ') || line.startsWith('\t')) continue;
+      if (trimmed.startsWith('x-gbnt-runtime:')) {
+        return trimmed.substring('x-gbnt-runtime:'.length).replaceAll('"', '').replaceAll("'", '').trim().toLowerCase();
+      }
+      if (trimmed.startsWith('x-runtime:')) {
+        return trimmed.substring('x-runtime:'.length).replaceAll('"', '').replaceAll("'", '').trim().toLowerCase();
+      }
+    }
+    return '';
+  }
+
+  static String _normalizeRuntimeValue(String raw) {
+    final val = raw.replaceAll('"', '').replaceAll("'", '').trim().toLowerCase();
+    switch (val) {
+      case 'unikernel':
+      case 'unikernels':
+      case 'unikraft':
+      case 'kraft':
+      case 'qemu':
+      case 'firecracker':
+      case 'fc':
+      case 'urunc':
+      case 'io.containerd.urunc.v2':
+        return 'unikernel';
+      case 'hybrid':
+      case 'mixed':
+        return 'hybrid';
+      default:
+        return 'docker';
+    }
+  }
+
+  /// Detects the effective runtime ('unikernel' or 'docker') for [serviceName].
+  static String detectServiceRuntime(String yaml, String serviceName) {
+    final lines = yaml.split('\n');
+    final services = _findAllServices(lines);
+    _ServiceBounds? target;
+    for (final s in services) {
+      if (s.name == serviceName) {
+        target = s;
+        break;
+      }
+    }
+    if (target == null) return 'docker';
+
+    String? explicitRuntime;
+    String? image;
+    bool hasUnikernelLabels = false;
+
+    for (int i = target.startLine + 1; i <= target.endLine; i++) {
+      final line = lines[i];
+      final trimmed = line.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+
+      if (trimmed.startsWith('runtime:')) {
+        explicitRuntime = _normalizeRuntimeValue(trimmed.substring('runtime:'.length));
+        break;
+      }
+      if (trimmed.startsWith('x-gbnt-runtime:')) {
+        explicitRuntime = _normalizeRuntimeValue(trimmed.substring('x-gbnt-runtime:'.length));
+        break;
+      }
+      if (trimmed.startsWith('x-runtime:')) {
+        explicitRuntime = _normalizeRuntimeValue(trimmed.substring('x-runtime:'.length));
+        break;
+      }
+      if (trimmed.startsWith('image:')) {
+        image = trimmed.substring('image:'.length).replaceAll('"', '').replaceAll("'", '').trim().toLowerCase();
+      }
+      if (trimmed.contains('gbnt.runtime=') || trimmed.contains('gbnt.runtime:') ||
+          trimmed.contains('gbnt.service.runtime=') || trimmed.contains('gbnt.service.runtime:')) {
+        final raw = trimmed.contains('=')
+            ? trimmed.split('=').last
+            : trimmed.split(':').last;
+        explicitRuntime = _normalizeRuntimeValue(raw);
+      }
+      if (trimmed.contains('gbnt.unikernel.')) {
+        hasUnikernelLabels = true;
+      }
+    }
+
+    if (explicitRuntime != null) {
+      return explicitRuntime == 'unikernel' ? 'unikernel' : 'docker';
+    }
+    if (hasUnikernelLabels) {
+      return 'unikernel';
+    }
+    if (image != null && (image.startsWith('unikraft.org/') || image.startsWith('kraftkit.sh/'))) {
+      return 'unikernel';
+    }
+    final topHint = _detectTopLevelRuntimeHint(lines);
+    if (_normalizeRuntimeValue(topHint) == 'unikernel') {
+      return 'unikernel';
+    }
+    return 'docker';
+  }
+
+  /// Computes the stack-level runtime ('docker', 'unikernel', or 'hybrid') across all services.
+  static String detectStackRuntime(String yaml) {
+    final lines = yaml.split('\n');
+    final services = _findAllServices(lines);
+    if (services.isEmpty) {
+      final hint = _normalizeRuntimeValue(_detectTopLevelRuntimeHint(lines));
+      return hint == 'unikernel' ? 'unikernel' : 'docker';
+    }
+    bool hasDocker = false;
+    bool hasUnikernel = false;
+    for (final s in services) {
+      if (detectServiceRuntime(yaml, s.name) == 'unikernel') {
+        hasUnikernel = true;
+      } else {
+        hasDocker = true;
+      }
+    }
+    if (hasDocker && hasUnikernel) return 'hybrid';
+    if (hasUnikernel) return 'unikernel';
+    return 'docker';
+  }
+
+  /// Inserts or updates `runtime: <runtime>` on the target service block without duplicating lines.
+  static MergeResult setServiceRuntime(
+    String yaml,
+    int cursorOffset,
+    String runtime, {
+    String? targetServiceName,
+  }) {
+    final norm = _normalizeRuntimeValue(runtime) == 'unikernel' ? 'unikernel' : 'docker';
+    final lines = yaml.split('\n');
+    final srv = _findTargetService(lines, cursorOffset, targetServiceName);
+    if (srv == null) {
+      return MergeResult(
+        newYaml: yaml,
+        action: MergeActionType.alreadyExists,
+        message: 'No services block found in Compose YAML',
+      );
+    }
+
+    final propIndent = '${srv.indent}  ';
+    int? runtimeLineIdx;
+    int? imageLineIdx;
+
+    for (int i = srv.startLine + 1; i <= srv.endLine; i++) {
+      final t = lines[i].trim();
+      if (t.startsWith('runtime:')) {
+        runtimeLineIdx = i;
+        break;
+      }
+      if (imageLineIdx == null && t.startsWith('image:')) {
+        imageLineIdx = i;
+      }
+    }
+
+    if (runtimeLineIdx != null) {
+      final existingVal = lines[runtimeLineIdx].trim().substring('runtime:'.length).trim();
+      if (existingVal == norm) {
+        return MergeResult(
+          newYaml: yaml,
+          action: MergeActionType.alreadyExists,
+          message: 'Service "${srv.name}" already uses runtime: $norm',
+        );
+      }
+      lines[runtimeLineIdx] = '${propIndent}runtime: $norm';
+      return MergeResult(
+        newYaml: lines.join('\n'),
+        action: MergeActionType.updated,
+        message: 'Updated "${srv.name}" runtime to $norm',
+      );
+    }
+
+    final insertIdx = (imageLineIdx ?? srv.startLine) + 1;
+    lines.insert(insertIdx, '${propIndent}runtime: $norm');
+    return MergeResult(
+      newYaml: lines.join('\n'),
+      action: MergeActionType.inserted,
+      message: 'Set "${srv.name}" runtime: $norm',
+    );
+  }
 }

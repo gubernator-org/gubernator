@@ -10,7 +10,8 @@ Gubernator provides a complete suite of production-ready Ansible playbooks and m
 graph TD
     A[Fresh Linux Hosts<br/>Ubuntu / Debian / RHEL / Rocky / AlmaLinux] --> B[1. Common Bootstrap<br/>Kernel modules, sysctl tuning, packages, firewall]
     B --> C[2. Docker CE Setup<br/>Engine, daemon.json, user permissions]
-    C --> D[3. Gubernator Manager<br/>gbnt binary, systemd service, token retrieval]
+    C --> U[2b. Unikernel Engine<br/>QEMU, KVM/TCG, kraft CLI, gbnt-uk0 bridge]
+    U --> D[3. Gubernator Manager<br/>gbnt binary, systemd service, token retrieval]
     D --> E[4. Centurion Workers<br/>gbnt agent service, automated cluster join]
     E --> F[5. Wave Scope Topology<br/>Container probe & UI on :4040]
     F --> G[6. SRE Observability Stack<br/>Grafana, Loki, Prometheus, Jaeger, cAdvisor]
@@ -79,10 +80,14 @@ Key variables in `ansible/group_vars/all.yml`:
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `gbnt_version` | `"v2.21.3"` | Version of Gubernator to install |
+| `gbnt_version` | `"v5.0.0"` | Version of Gubernator to install |
 | `gbnt_install_path` | `"/usr/local/bin/gbnt"` | Binary installation path |
 | `gbnt_data_dir` | `"/var/lib/gubernator"` | Data directory for SQLite & state |
 | `gbnt_api_token` | `"secret-token"` | Secret token for port 4000 REST API |
 | `enable_wave_scope` | `true` | Deploy Wave Scope topology probe |
 | `enable_sre_monitoring` | `true` | Deploy SRE Observability stack |
 | `enable_firewall_rules` | `true` | Automatically configure UFW / Firewalld |
+| `enable_unikernel` | `true` | Install QEMU/KVM + `kraft` CLI and configure `gbnt-uk0` bridge (`--tags unikernel`) |
+| `unikernel_driver` | `"kraft"` | Default Unikernel runtime driver (`kraft` \| `firecracker`) |
+| `unikernel_bridge` | `"gbnt-uk0"` | Bridge interface managed by `gbnt-unikernel-net.service` |
+| `unikernel_state_dir` | `"/var/lib/gubernator/unikernels"` | Directory for Unikernel images & instance metadata |

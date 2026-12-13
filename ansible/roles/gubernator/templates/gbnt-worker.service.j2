@@ -6,6 +6,10 @@ Wants=network-online.target docker.service
 
 [Service]
 Type=simple
+Environment="GBNT_UNIKERNEL_ENABLED={{ (enable_unikernel | default(true)) | bool | lower }}"
+Environment="GBNT_UNIKERNEL_DRIVER={{ unikernel_driver | default('kraft') }}"
+Environment="GBNT_UNIKERNEL_BRIDGE={{ unikernel_bridge | default('gbnt-uk0') }}"
+Environment="GBNT_UNIKERNEL_DIR={{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}"
 ExecStart={{ gbnt_install_path }} legion join --manager http://{{ hostvars[groups['manager'][0]]['ansible_host'] | default(groups['manager'][0]) }}:{{ gbnt_api_port }} --token {{ hostvars[groups['manager'][0]]['cluster_join_token'] | default(gbnt_join_secret) }} {% if hostvars[groups['manager'][0]]['gbnt_api_token'] is defined %}--api-token {{ hostvars[groups['manager'][0]]['gbnt_api_token'] }}{% endif %}
 Restart=always
 RestartSec=5s

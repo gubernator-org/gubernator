@@ -12,7 +12,6 @@ import (
 	"github.com/gubernator-org/gubernator/internal/caddy"
 	"github.com/gubernator-org/gubernator/internal/coredns"
 	"github.com/gubernator-org/gubernator/internal/db"
-	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 )
 
@@ -215,11 +214,7 @@ func StackStopHandler(c *gin.Context) {
 				})
 				stoppedCount++
 			} else {
-				cName := task.ContainerName
-				if cName == "" {
-					cName = "gbnt-" + task.ID
-				}
-				_ = docker.RemoveContainerOnNode(task.NodeID, cName)
+				_ = StopTaskOnNode(task)
 				db.DB.Delete(&task)
 			}
 		}

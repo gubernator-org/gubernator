@@ -1,0 +1,19 @@
+---
+# QEMU & Bridge Networking dependencies for Unikernels on Debian / Ubuntu
+
+- name: Update apt cache before installing Unikernel hypervisor packages
+  ansible.builtin.apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install QEMU x86_64, bridge tools, and OCI/Unikernel helpers on Debian/Ubuntu
+  ansible.builtin.apt:
+    name:
+      - "{{ 'qemu-system-arm' if ansible_architecture in ['aarch64', 'arm64'] else 'qemu-system-x86' }}"
+      - qemu-utils
+      - iproute2
+      - bridge-utils
+      - curl
+      - tar
+      - ca-certificates
+    state: present

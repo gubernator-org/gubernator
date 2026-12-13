@@ -10,3 +10,7 @@ ssh_public_key_path  = "~/.ssh/id_rsa.pub"
 ssh_private_key_path = "~/.ssh/id_rsa"
 ssh_user             = "ubuntu"
 disk_size_gb         = 30
+
+enable_unikernel             = true
+unikernel_driver             = "kraft"
+enable_nested_virtualization = false

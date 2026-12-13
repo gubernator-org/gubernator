@@ -20,6 +20,14 @@
   roles:
     - role: docker
 
+- name: 2b. Unikernel Engine Installation (Unikraft / QEMU / KVM)
+  hosts: cluster
+  become: yes
+  tags: [unikernel]
+  roles:
+    - role: unikernel
+      when: enable_unikernel | default(true) | bool
+
 - name: 3. Gubernator Manager Deployment & Token Generation
   hosts: manager
   become: yes

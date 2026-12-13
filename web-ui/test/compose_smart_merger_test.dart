@@ -364,5 +364,48 @@ void main() {
       expect(removed.newYaml.contains('labels:'), isFalse);
     });
   });
+
+  group('ComposeSmartMerger - Dual-Runtime & Hybrid Detection', () {
+    const baseMulti = '''services:
+  gateway:
+    image: unikraft.org/nginx:1.25
+    ports:
+      - "8080:80"
+  db:
+    image: postgres:16-alpine
+''';
+
+    test('setServiceRuntime inserts and updates runtime without duplication', () {
+      final r1 = ComposeSmartMerger.setServiceRuntime(baseMulti, 0, 'unikernel', targetServiceName: 'gateway');
+      expect(r1.action, equals(MergeActionType.inserted));
+      expect(r1.newYaml.contains('    runtime: unikernel'), isTrue);
+
+      // Explicitly switch db to docker -> hybrid stack
+      final r2 = ComposeSmartMerger.setServiceRuntime(r1.newYaml, 0, 'docker', targetServiceName: 'db');
+      expect(r2.action, equals(MergeActionType.inserted));
+      expect(ComposeSmartMerger.detectServiceRuntime(r2.newYaml, 'gateway'), equals('unikernel'));
+      expect(ComposeSmartMerger.detectServiceRuntime(r2.newYaml, 'db'), equals('docker'));
+      expect(ComposeSmartMerger.detectStackRuntime(r2.newYaml), equals('hybrid'));
+
+      // Update gateway back to docker -> pure docker (note: image unikraft.org/ is overridden by runtime: docker)
+      final r3 = ComposeSmartMerger.setServiceRuntime(r2.newYaml, 0, 'docker', targetServiceName: 'gateway');
+      expect(r3.action, equals(MergeActionType.updated));
+      expect(RegExp(r'^\s+runtime:', multiLine: true).allMatches(r3.newYaml).length, equals(2));
+      expect(ComposeSmartMerger.detectServiceRuntime(r3.newYaml, 'gateway'), equals('docker'));
+      expect(ComposeSmartMerger.detectStackRuntime(r3.newYaml), equals('docker'));
+    });
+
+    test('detectStackRuntime detects pure unikernel via labels and x-gbnt-runtime', () {
+      const ukCompose = '''x-gbnt-runtime: unikernel
+services:
+  api:
+    image: custom/app:1.0
+    labels:
+      - "gbnt.unikernel.memory=256M"
+''';
+      expect(ComposeSmartMerger.detectServiceRuntime(ukCompose, 'api'), equals('unikernel'));
+      expect(ComposeSmartMerger.detectStackRuntime(ukCompose), equals('unikernel'));
+    });
+  });
 }
 

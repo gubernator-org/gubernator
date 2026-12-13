@@ -13,3 +13,6 @@ workers
 
 [cluster:vars]
 ansible_python_interpreter=/usr/bin/python3
+
+enable_unikernel=${enable_unikernel}
+unikernel_driver=${unikernel_driver}

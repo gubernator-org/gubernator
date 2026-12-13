@@ -2,6 +2,7 @@
 library;
 
 import 'auth_security_models.dart';
+import '../utils/runtime_capabilities.dart';
 
 class Node {
   final String id;
@@ -71,6 +72,26 @@ class Node {
       netBps: (json['net_bps'] as num?)?.toDouble() ?? 0.0,
     );
   }
+
+  bool get supportsDocker {
+    final val = labels['gbnt.node.runtime.docker']?.toString().toLowerCase();
+    return val != 'false';
+  }
+
+  bool get supportsUnikernel {
+    final val = labels['gbnt.node.runtime.unikernel']?.toString().toLowerCase();
+    return val == 'true';
+  }
+
+  String get unikernelDriver {
+    final val = labels['gbnt.node.unikernel.driver']?.toString();
+    return (val != null && val.isNotEmpty) ? val : 'kraft';
+  }
+
+  bool get hasKvm {
+    final val = labels['gbnt.node.unikernel.kvm']?.toString().toLowerCase();
+    return val == 'true';
+  }
 }
 
 class StackModel {
@@ -78,6 +99,7 @@ class StackModel {
   final String name;
   final String rawComposeFile;
   final String nodeId;
+  final String runtime;
   final String createdAt;
 
   StackModel({
@@ -85,6 +107,7 @@ class StackModel {
     required this.name,
     this.rawComposeFile = '',
     this.nodeId = '',
+    this.runtime = 'docker',
     this.createdAt = '',
   });
 
@@ -94,9 +117,14 @@ class StackModel {
       name: json['name'] ?? '',
       rawComposeFile: json['raw_compose_file'] ?? '',
       nodeId: json['node_id'] ?? '',
+      runtime: RuntimeCapabilities.normalize(json['runtime']?.toString()),
       createdAt: json['created_at'] ?? '',
     );
   }
+
+  bool get isDocker => runtime == 'docker';
+  bool get isUnikernel => runtime == 'unikernel';
+  bool get isHybrid => runtime == 'hybrid';
 
   bool hasAutoscaling(List<Service> services) {
     return services.any((s) => s.stackId == id && s.isAutoscalingEnabled);
@@ -115,6 +143,8 @@ class Service {
   final String stackId;
   final String name;
   final String image;
+  final String runtime;
+  final Map<String, dynamic>? unikernelConfig;
   final int desiredReplicas;
   final List<String> constraints;
   final List<String> ports;
@@ -128,6 +158,8 @@ class Service {
     required this.stackId,
     required this.name,
     required this.image,
+    this.runtime = 'docker',
+    this.unikernelConfig,
     this.desiredReplicas = 1,
     this.constraints = const [],
     this.ports = const [],
@@ -143,6 +175,10 @@ class Service {
       stackId: json['stack_id'] ?? '',
       name: json['name'] ?? '',
       image: json['image'] ?? '',
+      runtime: RuntimeCapabilities.normalize(json['runtime']?.toString()),
+      unikernelConfig: json['unikernel_config'] is Map
+          ? Map<String, dynamic>.from(json['unikernel_config'] as Map)
+          : null,
       desiredReplicas: json['desired_replicas'] ?? 1,
       constraints: (json['constraints'] as List?)?.map((e) => e.toString()).toList() ?? [],
       ports: (json['ports'] as List?)?.map((e) => e.toString()).toList() ?? [],
@@ -152,6 +188,9 @@ class Service {
       memoryReservation: json['memory_reservation'] ?? '',
     );
   }
+
+  bool get isUnikernel => runtime == 'unikernel';
+  bool get isDocker => runtime == 'docker';
 
   bool get isAutoscalingEnabled {
     for (final c in constraints) {
@@ -258,6 +297,7 @@ class Task {
   final String id;
   final String serviceId;
   final String nodeId;
+  final String runtime;
   final String status;
   final String containerName;
   final String containerIp;
@@ -274,6 +314,7 @@ class Task {
     required this.id,
     required this.serviceId,
     required this.nodeId,
+    this.runtime = 'docker',
     required this.status,
     this.containerName = '',
     this.containerIp = '',
@@ -292,6 +333,7 @@ class Task {
       id: json['id'] ?? '',
       serviceId: json['service_id'] ?? '',
       nodeId: json['node_id'] ?? '',
+      runtime: RuntimeCapabilities.normalize(json['runtime']?.toString()),
       status: json['status'] ?? '',
       containerName: json['container_name'] ?? '',
       containerIp: json['container_ip'] ?? '',
@@ -305,6 +347,8 @@ class Task {
       createdAt: json['created_at'] ?? '',
     );
   }
+
+  bool get isUnikernel => runtime == 'unikernel';
 }
 
 class DnsRecord {

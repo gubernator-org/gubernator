@@ -119,6 +119,25 @@ class _CenturionsPageState extends State<CenturionsPage> {
                         _detailRow('Role', n.role.toUpperCase(), theme, isBadge: true),
                         const SizedBox(height: 16),
                         _detailRow('Status', n.status.toUpperCase(), theme, isBadge: true),
+                        const SizedBox(height: 16),
+                        Text('Runtime Engines', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (n.supportsDocker) const RuntimeBadge(runtime: 'docker', showLabel: true),
+                            if (n.supportsUnikernel) const RuntimeBadge(runtime: 'unikernel', showLabel: true),
+                            if (n.supportsUnikernel)
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  '${n.unikernelDriver.toUpperCase()} • ${n.hasKvm ? "KVM" : "QEMU TCG"}',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                          ],
+                        ),
                         const SizedBox(height: 24),
                         Text('Host Hardware & Capacity', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
                         const SizedBox(height: 8),
@@ -421,7 +440,7 @@ class _CenturionsPageState extends State<CenturionsPage> {
         case 0: getField = (n) => n.id; break;
         case 1: getField = (n) => n.ip; break;
         case 2: getField = (n) => n.role; break;
-        case 3: getField = (n) => n.status; break;
+        case 4: getField = (n) => n.status; break;
         default: getField = (n) => n.id;
       }
       filteredNodes.sort((a, b) {
@@ -584,6 +603,7 @@ class _CenturionsPageState extends State<CenturionsPage> {
                                           DataColumn(label: const Text('ID'), onSort: (col, asc) => setState(() { _sortColumnIndex = col; _sortAscending = asc; })),
                                           DataColumn(label: const Text('IP'), onSort: (col, asc) => setState(() { _sortColumnIndex = col; _sortAscending = asc; })),
                                           DataColumn(label: const Text('ROLE'), onSort: (col, asc) => setState(() { _sortColumnIndex = col; _sortAscending = asc; })),
+                                          const DataColumn(label: Text('RUNTIMES')),
                                           DataColumn(label: const Text('STATUS'), onSort: (col, asc) => setState(() { _sortColumnIndex = col; _sortAscending = asc; })),
                                           const DataColumn(label: Text('SCHEDULING (STACKS)')),
                                           const DataColumn(label: Text('CPU')),
@@ -607,6 +627,45 @@ class _CenturionsPageState extends State<CenturionsPage> {
                                           ])),
                                           DataCell(Text(n.ip)),
                                           DataCell(StatusBadge(label: n.role)),
+                                          DataCell(
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Tooltip(
+                                                  message: n.supportsDocker ? 'Docker Engine: Active' : 'Docker Engine: Disabled',
+                                                  child: RuntimeIcon(runtime: 'docker', size: 18, muted: !n.supportsDocker),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Tooltip(
+                                                  message: n.supportsUnikernel
+                                                      ? 'Unikernel Engine (${n.unikernelDriver}): Active (${n.hasKvm ? "KVM" : "QEMU TCG"})'
+                                                      : 'Unikernel Engine: Not installed',
+                                                  child: RuntimeIcon(runtime: 'unikernel', size: 18, muted: !n.supportsUnikernel),
+                                                ),
+                                                if (n.supportsUnikernel) ...[
+                                                  const SizedBox(width: 6),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                    decoration: BoxDecoration(
+                                                      color: (n.hasKvm ? const Color(0xFF10B981) : const Color(0xFFF97316)).withValues(alpha: 0.14),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(
+                                                        color: (n.hasKvm ? const Color(0xFF10B981) : const Color(0xFFF97316)).withValues(alpha: 0.4),
+                                                      ),
+                                                    ),
+                                                    child: Text(
+                                                      n.hasKvm ? 'KVM' : 'QEMU',
+                                                      style: TextStyle(
+                                                        fontSize: 9.5,
+                                                        fontWeight: FontWeight.bold,
+                                                        color: n.hasKvm ? const Color(0xFF10B981) : const Color(0xFFF97316),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
                                           DataCell(Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [

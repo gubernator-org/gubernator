@@ -58,3 +58,18 @@ Once completed:
 * **Grafana Monitoring**: `http://<MANAGER_IP>:3000/`
 * **Loki Logs Explorer**: Tab in Web UI or `http://<MANAGER_IP>:3100/`
 * **REST API & Swagger**: `http://<MANAGER_IP>:4002/swagger/index.html`
+
+
+---
+
+## 🟠 Unikernel Engine Parameters (`v5.0.0+`)
+
+Every provider module forwards Unikernel runtime configuration directly into `ansible/inventory.ini`:
+
+| Variable | Default | Providers | Description |
+| :--- | :--- | :--- | :--- |
+| `enable_unikernel` | `true` | All 5 | Enables the `unikernel` Ansible role (`kraft`, QEMU, `gbnt-uk0`) on all provisioned nodes |
+| `unikernel_driver` | `"kraft"` | All 5 | Exports `GBNT_UNIKERNEL_DRIVER` (`kraft` \| `firecracker`) |
+| `enable_nested_virtualization` | `false` | GCP only | Enables nested `/dev/kvm` on N2/C2/N2D instances via `advanced_machine_features` |
+
+> On cloud VMs without hardware nested virtualization, Gubernator's Unikernel engine automatically detects the absence of `/dev/kvm` and uses QEMU TCG (`--no-kvm`) unless `gbnt.unikernel.kvm=true` is explicitly required in Compose.

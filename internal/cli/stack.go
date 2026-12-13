@@ -27,6 +27,7 @@ var (
 	serverDirFilter   string
 	deployForce       bool
 	deployAutoRemap   bool
+	deployRuntime     string
 )
 
 var stackDeployCmd = &cobra.Command{
@@ -93,6 +94,7 @@ var stackDeployCmd = &cobra.Command{
 		payload := map[string]interface{}{
 			"name":             name,
 			"compose_raw":      string(yamlData),
+			"runtime":          deployRuntime,
 			"force":            deployForce,
 			"auto_remap_ports": deployAutoRemap,
 		}
@@ -248,9 +250,13 @@ var stackLsCmd = &cobra.Command{
 		_ = json.NewDecoder(resp.Body).Decode(&stacks)
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(w, "ID\tNAME\tDEPLOYED")
+		_, _ = fmt.Fprintln(w, "ID\tRUNTIME\tNAME\tDEPLOYED")
 		for _, s := range stacks {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", s.ID[:8], s.Name, s.CreatedAt.Format("2006-01-02 15:04"))
+			rt := s.Runtime
+			if rt == "" {
+				rt = db.RuntimeDocker
+			}
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.ID[:8], rt, s.Name, s.CreatedAt.Format("2006-01-02 15:04"))
 		}
 		_ = w.Flush()
 	},
@@ -272,9 +278,13 @@ var stackServicesCmd = &cobra.Command{
 		_ = json.NewDecoder(resp.Body).Decode(&services)
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(w, "ID\tNAME\tIMAGE\tREPLICAS")
+		_, _ = fmt.Fprintln(w, "ID\tRUNTIME\tNAME\tIMAGE\tREPLICAS")
 		for _, s := range services {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\n", s.ID[:8], s.Name, s.Image, s.DesiredReplicas)
+			rt := s.Runtime
+			if rt == "" {
+				rt = db.RuntimeDocker
+			}
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", s.ID[:8], rt, s.Name, s.Image, s.DesiredReplicas)
 		}
 		_ = w.Flush()
 	},
@@ -361,6 +371,7 @@ func init() {
 
 	stackDeployCmd.Flags().StringVarP(&composeFile, "compose-file", "c", "", "Path to a local Compose file on your client machine")
 	stackDeployCmd.Flags().StringVarP(&serverComposeFile, "from-server", "s", "", "Path to a Compose file residing on the Master server filesystem")
+	stackDeployCmd.Flags().StringVarP(&deployRuntime, "runtime", "r", "", "Explicit stack runtime override (docker, unikernel, hybrid)")
 	stackDeployCmd.Flags().BoolVar(&deployForce, "force", false, "Bypass port conflict verification and force stack deployment")
 	stackDeployCmd.Flags().BoolVar(&deployAutoRemap, "auto-remap-ports", false, "Automatically remap conflicting host ports to suggested free ports")
 	stackServerLsCmd.Flags().StringVarP(&serverDirFilter, "dir", "d", "", "Specific directory on Master server to scan for Compose files")

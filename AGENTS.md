@@ -1563,3 +1563,28 @@ To ensure Gubernator can handle real-world, production-ready deployments, the fo
 * **Official Registry:** All custom-built Gubernator images are now published under the Docker Hub organization **`cloudresources`** (`cloudresources/gubernator`, `cloudresources/scope`) instead of `marioezquerro/*`. Any new custom container image MUST be pushed to `cloudresources/<name>` (multi-arch: `linux/amd64,linux/arm64,linux/arm/v7`).
 * **Code-wide Update:** Worker join commands (API, Web, SSH node onboarding), Weave Scope deployment, Flutter dashboard, Ansible vars, CI workflow (`docker.yml`), Compose files and docs reference `cloudresources/*`. The Image Signing gatekeeper trusts both `cloudresources/` and legacy `marioezquerro/` prefixes.
 * **2-Node Lab Script:** `scripts/recreate-cluster-2nodes.sh` provisions `gbnt-manager` + `gbnt-worker1` on Multipass (Docker CE, GlusterFS, SSH mesh, systemd services, Weave Scope, SRE monitor stack). Supports `GBNT_REUSE_VMS=1`, SSH readiness wait, and automatic GlusterFS peering fallback to the primary network when TCP over the bridged Wi-Fi storage NIC is blocked.
+
+### 140. Dual-Runtime Unikernel & Hybrid Stack Support (`v5.0.0`)
+* **Major Version Bump (`v5.0.0`):** Gubernator evolves into a **Dual-Runtime** orchestrator running Docker containers (`runc`) and Unikernel MicroVMs (`kraft` / Unikraft on QEMU-KVM with automatic TCG fallback or Firecracker) side-by-side on the same Centurion nodes.
+* **Pure & Hybrid Stacks (`internal/unikernel/compose.go`, `internal/db/models.go`):**
+  - Added `Runtime` (`docker`, `unikernel`, `hybrid`) on `Stack`, `Service`, and `Task`, plus `UnikernelConfig` JSON metadata on `Service`.
+  - Supports standard Compose `runtime: unikernel`, root/service `x-gbnt-runtime`, `gbnt.runtime` label, `gbnt.unikernel.*` auto-detection, and Unikraft OCI image heuristics.
+  - Mixes Docker and Unikernel services within the same `docker-compose.yml` (`hybrid` stack runtime) with automatic multi-host split scheduling if no single node supports both runtimes.
+* **Unikernel Execution Engine (`internal/unikernel/`):**
+  - `KraftDriver` (`kraft_driver.go`) with isolated `gbnt-uk-<taskID>` naming, `/var/lib/gubernator/unikernels/` state & serial `console.log`, and remote SSH command builders (`remote.go`).
+  - Integrated into Manager executor (`executor.go`), Worker polling (`cli/legion.go`), Self-Healing Watchdog & orphan pruning (`watchdog.go`), Web API (`server.go`), and CLI (`stack ls`, `stack deploy --runtime`, `task ls`, `node ls`).
+  - Enforces runtime capability guards (`HTTP 400` when requesting interactive `/bin/sh` shell or `pause`/`unpause` on Unikernel workloads) and exposes `GET /api/runtime/capabilities`.
+* **Flutter Web UI Dual-Icon System & Adaptive Menus:**
+  - Embedded official runtime icons in `web-ui/assets/images/` (`runtime_docker.png` blue whale, `runtime_unikernel.png` orange diamond U) via `RuntimeIcon` and `RuntimeBadge` (showing **both icons side-by-side** for `HYBRID` stacks).
+  - Added sortable `RUNTIME` column and runtime filter chips to Legions (`legions_page.dart`) and Tasks (`tasks_page.dart`), `RUNTIMES` badges + KVM/QEMU indicator to Centurions (`centurions_page.dart`), host compatibility warning in Stack Migration, GPU metric lock in `AutoscaleControlDialog`, and adaptive container/unikernel menus driven by `RuntimeCapabilities`.
+* **Detailed Specification & Docs:** Full architecture and Compose specification in [`SPEC-unikernel.md`](SPEC-unikernel.md) and user guide in [`docs/unikernel.md`](docs/unikernel.md). Next sprints: Phase 4 (Compose Studio Unikernel Copilot) and Phase 5 (Ansible & Terraform provisioning).
+
+
+* **Phase 4 (Compose Studio & Copilot):**
+  * Added live `detectServiceRuntime`, `detectStackRuntime`, and `setServiceRuntime` helpers in `web-ui/lib/utils/compose_smart_merger.dart`.
+  * Added live header `RuntimeBadge` (`DOCKER` / `UNIKERNEL` / `HYBRID`), per-service `SegmentedButton` toggle, dedicated orange `Unikernel` Copilot tab with **`SOLO UNIKERNEL`** presets, **`SOLO DOCKER`** compatibility badges on GPU Autoscale & NVIDIA GPU node cards, `Unikernel Only` block filter & autocomplete snippets, and 3 Unikernel/Hybrid templates.
+* **Phase 5 (Infrastructure, Provisioning & Docs):**
+  * Created `ansible/roles/unikernel/` (mirrored to `ansible-playbooks/roles/unikernel/`) installing QEMU (`x86_64`/`arm64`), KVM/TUN kernel modules, `kraft` CLI, `/var/lib/gubernator/unikernels`, and `gbnt-unikernel-net.service` (`gbnt-uk0`), plus `[unikernel]` play in `site.yml` and `GBNT_UNIKERNEL_*` env vars in `gbnt-manager.service.j2`/`gbnt-worker.service.j2`.
+  * Updated all 5 `terraform/` provider modules (`aws`, `digitalocean`, `gcp`, `hetzner`, `proxmox`) with `enable_unikernel` & `unikernel_driver` (plus GCP `enable_nested_virtualization`).
+  * Updated `internal/api/node_add.go` and `scripts/recreate-cluster-{2,3,4}nodes.sh` to provision QEMU/`kraft` and mount Unikernel state directories & `/dev/kvm`.
+  * Completed detailed documentation in [`SPEC-unikernel.md`](SPEC-unikernel.md), [`docs/unikernel.md`](docs/unikernel.md), [`docs/ansible.md`](docs/ansible.md), and [`docs/terraform.md`](docs/terraform.md).

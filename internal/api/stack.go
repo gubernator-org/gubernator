@@ -20,6 +20,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/examples"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 	"github.com/gubernator-org/gubernator/internal/slo"
+	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
 func init() {
@@ -130,8 +131,10 @@ func (f *FlexString) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type ComposeFile struct {
-	Name     string                    `yaml:"name"` // Top-level name in compose file
-	Services map[string]ComposeService `yaml:"services"`
+	Name       string                    `yaml:"name"`           // Top-level name in compose file
+	RuntimeExt string                    `yaml:"x-gbnt-runtime"` // Optional Gubernator runtime hint ("docker", "unikernel", "hybrid")
+	XRuntime   string                    `yaml:"x-runtime"`      // Alternative Compose extension runtime hint
+	Services   map[string]ComposeService `yaml:"services"`
 }
 
 // PlacementPreference captures Docker Compose deploy.placement.preferences entries (e.g. spread: node.id).
@@ -198,17 +201,20 @@ func (s *StringOrSlice) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // ComposeService maps a docker-compose service definition, capturing all
-// fields needed to run a container: image, replicas, ports, env, volumes, command, placement.
+// fields needed to run a container or unikernel: image, runtime, replicas, ports, env, volumes, command, placement.
 type ComposeService struct {
 	Image          string            `yaml:"image"`
-	Ports          []string          `yaml:"ports"`       // e.g. ["8080:80"]
-	Environment    EnvSlice          `yaml:"environment"` // handles both list and map formats
+	Runtime        string            `yaml:"runtime"`        // Standard Compose runtime field (e.g. "unikernel", "runc", "docker")
+	RuntimeExt     string            `yaml:"x-gbnt-runtime"` // Optional Gubernator service runtime extension
+	XRuntime       string            `yaml:"x-runtime"`      // Alternative service runtime extension
+	Ports          []string          `yaml:"ports"`          // e.g. ["8080:80"]
+	Environment    EnvSlice          `yaml:"environment"`    // handles both list and map formats
 	EnvMap         map[string]string `yaml:"environment_map,omitempty"`
 	Volumes        []string          `yaml:"volumes"`    // e.g. ["./data:/app/data"]
 	DNS            StringOrSlice     `yaml:"dns"`        // e.g. ["192.168.252.39"] or "192.168.252.39"
 	DnsSearch      StringOrSlice     `yaml:"dns_search"` // e.g. ["gbnt.local"]
 	Command        CommandVal        `yaml:"command"`    // handles both string and list formats
-	Labels         LabelsMap         `yaml:"labels"`     // handles service labels (e.g. gbnt.slo.*)
+	Labels         LabelsMap         `yaml:"labels"`     // handles service labels (e.g. gbnt.slo.*, gbnt.unikernel.*)
 	Cpus           FlexString        `yaml:"cpus"`
 	MemLimit       FlexString        `yaml:"mem_limit"`
 	MemReservation FlexString        `yaml:"mem_reservation"`
@@ -236,6 +242,7 @@ type StackDeployRequest struct {
 	Name           string `json:"name"` // Optional if provided in compose file
 	ComposeRaw     string `json:"compose_raw" binding:"required"`
 	TargetNode     string `json:"target_node"`
+	Runtime        string `json:"runtime"`          // Optional explicit stack runtime ("docker", "unikernel", "hybrid")
 	Force          bool   `json:"force"`            // Bypass port conflict verification
 	AutoRemapPorts bool   `json:"auto_remap_ports"` // Automatically remap conflicting host ports to suggested free ports
 }
@@ -261,7 +268,7 @@ func StackDeployHandler(c *gin.Context) {
 	force := req.Force || c.Query("force") == "true"
 	autoRemap := req.AutoRemapPorts || c.Query("auto_remap_ports") == "true"
 
-	stack, conflicts, err := DeployStackWithOptions(req.Name, req.ComposeRaw, req.TargetNode, force, autoRemap)
+	stack, conflicts, err := DeployStackWithRuntimeOptions(req.Name, req.ComposeRaw, req.TargetNode, req.Runtime, force, autoRemap)
 	if err != nil {
 		if len(conflicts) > 0 {
 			c.JSON(http.StatusConflict, gin.H{
@@ -383,6 +390,7 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 			Name:           stackName,
 			RawComposeFile: composeRaw,
 			NodeID:         nodeID,
+			Runtime:        db.RuntimeDocker,
 		}
 		if err := db.DB.Create(&stack).Error; err != nil {
 			return nil, fmt.Errorf("failed to save stack: %w", err)
@@ -393,12 +401,17 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 		if targetNode != "" && targetNode != "auto" {
 			stack.NodeID = targetNode
 		}
-		db.DB.Save(&stack)
+	}
+
+	stackHint := compose.RuntimeExt
+	if stackHint == "" {
+		stackHint = compose.XRuntime
 	}
 
 	var existingTasks []db.Task
 	db.DB.Joins("JOIN services ON services.id = tasks.service_id").Where("services.stack_id = ?", stack.ID).Find(&existingTasks)
 
+	var serviceRuntimes []string
 	if len(existingTasks) == 0 {
 		db.DB.Where("stack_id = ?", stack.ID).Delete(&db.Service{})
 
@@ -440,11 +453,24 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 			cpuRes := string(srvDef.Deploy.Resources.Reservations.Cpus)
 			memRes := string(srvDef.Deploy.Resources.Reservations.Memory)
 
+			svcXRuntime := srvDef.RuntimeExt
+			if svcXRuntime == "" {
+				svcXRuntime = srvDef.XRuntime
+			}
+			svcRuntime, ukCfg := unikernel.ResolveServiceRuntime(
+				stackHint, srvDef.Runtime, svcXRuntime, srvDef.Image,
+				srvDef.Labels, srvDef.Deploy.Labels, srvDef.Deploy.Placement.Constraints,
+				cpuLimit, memLimit, string(srvDef.Command),
+			)
+			serviceRuntimes = append(serviceRuntimes, svcRuntime)
+
 			service := db.Service{
 				ID:                uuid.New().String(),
 				StackID:           stack.ID,
 				Name:              srvName,
 				Image:             srvDef.Image,
+				Runtime:           svcRuntime,
+				UnikernelConfig:   ukCfg,
 				DesiredReplicas:   replicas,
 				Constraints:       constraints,
 				Ports:             srvDef.Ports,
@@ -460,7 +486,23 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 			}
 			db.DB.Create(&service)
 		}
+	} else {
+		for _, srvDef := range compose.Services {
+			svcXRuntime := srvDef.RuntimeExt
+			if svcXRuntime == "" {
+				svcXRuntime = srvDef.XRuntime
+			}
+			rt, _ := unikernel.ResolveServiceRuntime(
+				stackHint, srvDef.Runtime, svcXRuntime, srvDef.Image,
+				srvDef.Labels, srvDef.Deploy.Labels, srvDef.Deploy.Placement.Constraints,
+				string(srvDef.Cpus), string(srvDef.MemLimit), string(srvDef.Command),
+			)
+			serviceRuntimes = append(serviceRuntimes, rt)
+		}
 	}
+
+	stack.Runtime = unikernel.ComputeStackRuntime(serviceRuntimes, stackHint)
+	db.DB.Save(&stack)
 
 	stacksDir := examples.DefaultServerStacksDir()
 	if err := os.MkdirAll(stacksDir, 0755); err == nil {
@@ -844,6 +886,11 @@ func DeployStackRaw(stackName string, composeRawInput string, targetNode string)
 
 // DeployStackWithOptions parses compose YAML, detects port collisions, and schedules services across cluster nodes.
 func DeployStackWithOptions(stackName string, composeRawInput string, targetNode string, force bool, autoRemap bool) (*db.Stack, []PortConflict, error) {
+	return DeployStackWithRuntimeOptions(stackName, composeRawInput, targetNode, "", force, autoRemap)
+}
+
+// DeployStackWithRuntimeOptions deploys a stack with an optional explicit runtime hint ("docker", "unikernel", "hybrid").
+func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, targetNode string, runtimeHint string, force bool, autoRemap bool) (*db.Stack, []PortConflict, error) {
 	if strings.TrimSpace(composeRawInput) == "" {
 		return nil, nil, fmt.Errorf("empty compose file")
 	}
@@ -926,6 +973,44 @@ func DeployStackWithOptions(stackName string, composeRawInput string, targetNode
 		db.DB.Where("id = ?", existingStack.ID).Delete(&db.Stack{})
 	}
 
+	// Determine stack runtime hint & per-service runtimes (supports Docker, Unikernel, and Hybrid stacks)
+	stackHint := strings.TrimSpace(runtimeHint)
+	if stackHint == "" {
+		stackHint = compose.RuntimeExt
+	}
+	if stackHint == "" {
+		stackHint = compose.XRuntime
+	}
+
+	type resolvedSvcMeta struct {
+		runtime string
+		ukCfg   *db.UnikernelConfig
+	}
+	resolvedByService := make(map[string]resolvedSvcMeta, len(compose.Services))
+	var serviceRuntimes []string
+	for srvName, srvDef := range compose.Services {
+		svcXRuntime := srvDef.RuntimeExt
+		if svcXRuntime == "" {
+			svcXRuntime = srvDef.XRuntime
+		}
+		cpuLim := string(srvDef.Deploy.Resources.Limits.Cpus)
+		if cpuLim == "" {
+			cpuLim = string(srvDef.Cpus)
+		}
+		memLim := string(srvDef.Deploy.Resources.Limits.Memory)
+		if memLim == "" {
+			memLim = string(srvDef.MemLimit)
+		}
+		rt, ukCfg := unikernel.ResolveServiceRuntime(
+			stackHint, srvDef.Runtime, svcXRuntime, srvDef.Image,
+			srvDef.Labels, srvDef.Deploy.Labels, srvDef.Deploy.Placement.Constraints,
+			cpuLim, memLim, string(srvDef.Command),
+		)
+		resolvedByService[srvName] = resolvedSvcMeta{runtime: rt, ukCfg: ukCfg}
+		serviceRuntimes = append(serviceRuntimes, rt)
+	}
+	stackRuntime := unikernel.ComputeStackRuntime(serviceRuntimes, stackHint)
+
 	// Determine if this stack requires Multi-Host Service Placement
 	multiHost := isMultiHostStack(&compose, targetNode)
 
@@ -934,11 +1019,11 @@ func DeployStackWithOptions(stackName string, composeRawInput string, targetNode
 
 	if multiHost {
 		stackNodeID = "multi-host"
-		slog.Info("scheduling stack in multi-host distributed mode", "stack", stackName)
+		slog.Info("scheduling stack in multi-host distributed mode", "stack", stackName, "runtime", stackRuntime)
 	} else {
 		// 1. Collect all constraints across all services to schedule the Stack as an atomic unit
 		var allStackConstraints []string
-		for _, srvDef := range compose.Services {
+		for srvName, srvDef := range compose.Services {
 			allStackConstraints = append(allStackConstraints, srvDef.Deploy.Placement.Constraints...)
 			for k, v := range srvDef.Labels {
 				allStackConstraints = append(allStackConstraints, fmt.Sprintf("%s=%s", k, v))
@@ -946,16 +1031,31 @@ func DeployStackWithOptions(stackName string, composeRawInput string, targetNode
 			for k, v := range srvDef.Deploy.Labels {
 				allStackConstraints = append(allStackConstraints, fmt.Sprintf("%s=%s", k, v))
 			}
+			if meta := resolvedByService[srvName]; meta.runtime == db.RuntimeUnikernel {
+				allStackConstraints = append(allStackConstraints, "gbnt.node.runtime.unikernel=true")
+				if meta.ukCfg != nil && meta.ukCfg.KVM == "true" {
+					allStackConstraints = append(allStackConstraints, "gbnt.node.unikernel.kvm=true")
+				}
+			}
 		}
 
 		// 2. Select the optimal node for the ENTIRE Stack (balances stacks across hosts)
 		var err error
 		selectedNode, err = SelectOptimalNodeForStack(allStackConstraints, targetNode)
 		if err != nil {
-			return nil, nil, fmt.Errorf("stack scheduling failed: %w", err)
+			// For Hybrid stacks with auto placement, gracefully fall back to per-service multi-host scheduling
+			// so Docker services land on Docker nodes and Unikernel services land on Unikernel nodes.
+			if stackRuntime == db.RuntimeHybrid && (targetNode == "" || targetNode == "auto") {
+				multiHost = true
+				stackNodeID = "multi-host"
+				slog.Info("hybrid stack split across specialized nodes (no single node matched all constraints)", "stack", stackName)
+			} else {
+				return nil, nil, fmt.Errorf("stack scheduling failed: %w", err)
+			}
+		} else {
+			stackNodeID = selectedNode.ID
+			slog.Info("scheduled stack atomically to host", "stack", stackName, "runtime", stackRuntime, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
 		}
-		stackNodeID = selectedNode.ID
-		slog.Info("scheduled stack atomically to host", "stack", stackName, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
 	}
 
 	// Create Stack record
@@ -965,6 +1065,7 @@ func DeployStackWithOptions(stackName string, composeRawInput string, targetNode
 		Name:           stackName,
 		RawComposeFile: composeRaw,
 		NodeID:         stackNodeID,
+		Runtime:        stackRuntime,
 	}
 	db.DB.Create(&stack)
 
@@ -1012,11 +1113,14 @@ func DeployStackWithOptions(stackName string, composeRawInput string, targetNode
 			memRes = string(srvDef.MemReservation)
 		}
 
+		meta := resolvedByService[srvName]
 		service := db.Service{
 			ID:                uuid.New().String(),
 			StackID:           stackID,
 			Name:              srvName,
 			Image:             srvDef.Image,
+			Runtime:           meta.runtime,
+			UnikernelConfig:   meta.ukCfg,
 			DesiredReplicas:   replicas,
 			Constraints:       constraints,
 			Ports:             srvDef.Ports,
@@ -1138,6 +1242,35 @@ func matchSingleNodeConstraint(node *db.Node, constraint string) (matched bool, 
 		return isMatch, true
 	}
 
+	// 6. Runtime Capability Affinity: gbnt.node.runtime.unikernel=true, gbnt.node.runtime.docker=true, gbnt.node.unikernel.kvm=true
+	if leftSide == "gbnt.node.runtime.unikernel" || leftSide == "node.runtime.unikernel" || leftSide == "node.labels.gbnt.node.runtime.unikernel" {
+		nodeVal, exists := node.Labels["gbnt.node.runtime.unikernel"]
+		if !exists {
+			// Legacy/test nodes without runtime labels are skipped only if explicit constraint requires true
+			return false, true
+		}
+		return strings.EqualFold(nodeVal, val), true
+	}
+	if leftSide == "gbnt.node.runtime.docker" || leftSide == "node.runtime.docker" || leftSide == "node.labels.gbnt.node.runtime.docker" {
+		nodeVal, exists := node.Labels["gbnt.node.runtime.docker"]
+		if !exists {
+			// Default nodes are Docker-capable unless explicitly false
+			return strings.EqualFold("true", val), true
+		}
+		return strings.EqualFold(nodeVal, val), true
+	}
+	if leftSide == "gbnt.node.unikernel.kvm" || leftSide == "node.unikernel.kvm" || leftSide == "node.labels.gbnt.node.unikernel.kvm" {
+		nodeVal, exists := node.Labels["gbnt.node.unikernel.kvm"]
+		if !exists {
+			return false, true
+		}
+		return strings.EqualFold(nodeVal, val), true
+	}
+	if leftSide == "gbnt.node.unikernel.driver" || leftSide == "node.unikernel.driver" || leftSide == "node.labels.gbnt.node.unikernel.driver" {
+		nodeVal := node.Labels["gbnt.node.unikernel.driver"]
+		return strings.EqualFold(nodeVal, val), true
+	}
+
 	// Skip non-node metadata directives (e.g. ingress.host, stack.name, gbnt.caddy.port, gbnt.placement.strategy)
 	if !strings.HasPrefix(leftSide, "node.labels.") && !strings.HasPrefix(leftSide, "gbnt.node.") {
 		return true, false
@@ -1243,6 +1376,16 @@ func SelectOptimalNodeForStack(constraints []string, targetNode string) (*db.Nod
 	}
 
 	// 4. Constraint matching with Worker-First priority and Least-Loaded Stack Spread
+	// Note: If constraints include gbnt.node.runtime.unikernel=true and no node explicitly advertises it
+	// (e.g. minimal cluster or test fixture without runtime labels), fall back to non-explicitly-disabled nodes.
+	hasExplicitUnikernelConstraint := false
+	for _, c := range constraints {
+		if strings.Contains(strings.ToLower(c), "gbnt.node.runtime.unikernel") {
+			hasExplicitUnikernelConstraint = true
+			break
+		}
+	}
+
 	for _, node := range orderedNodes {
 		matchesAll := true
 		for _, constraint := range constraints {
@@ -1255,6 +1398,28 @@ func SelectOptimalNodeForStack(constraints []string, targetNode string) (*db.Nod
 
 		if matchesAll {
 			return &node, nil
+		}
+	}
+
+	if hasExplicitUnikernelConstraint {
+		for _, node := range orderedNodes {
+			if strings.EqualFold(node.Labels["gbnt.node.runtime.unikernel"], "false") {
+				continue
+			}
+			matchesOthers := true
+			for _, constraint := range constraints {
+				if strings.Contains(strings.ToLower(constraint), "gbnt.node.runtime.unikernel") {
+					continue
+				}
+				matched, isNodeConstraint := matchSingleNodeConstraint(&node, constraint)
+				if isNodeConstraint && !matched {
+					matchesOthers = false
+					break
+				}
+			}
+			if matchesOthers {
+				return &node, nil
+			}
 		}
 	}
 
@@ -1399,6 +1564,35 @@ func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spr
 				}
 			}
 
+			// Enforce runtime compatibility for unikernel services
+			if matchesAll && service.Runtime == db.RuntimeUnikernel {
+				if strings.EqualFold(node.Labels["gbnt.node.runtime.unikernel"], "false") {
+					// Only exclude explicitly disabled nodes if at least one active node is not disabled
+					hasEnabled := false
+					for _, cand := range allNodes {
+						if !strings.EqualFold(cand.Labels["gbnt.node.runtime.unikernel"], "false") {
+							hasEnabled = true
+							break
+						}
+					}
+					if hasEnabled {
+						matchesAll = false
+					}
+				}
+				if matchesAll && service.UnikernelConfig != nil && service.UnikernelConfig.KVM == "true" {
+					hasKVMNode := false
+					for _, cand := range allNodes {
+						if strings.EqualFold(cand.Labels["gbnt.node.unikernel.kvm"], "true") {
+							hasKVMNode = true
+							break
+						}
+					}
+					if hasKVMNode && !strings.EqualFold(node.Labels["gbnt.node.unikernel.kvm"], "true") {
+						matchesAll = false
+					}
+				}
+			}
+
 			if !matchesAll {
 				continue
 			}
@@ -1421,6 +1615,14 @@ func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spr
 
 		if len(candidates) > 0 {
 			sort.SliceStable(candidates, func(a, b int) bool {
+				// 0. If unikernel service, prefer nodes explicitly advertising unikernel capability
+				if service.Runtime == db.RuntimeUnikernel {
+					aUK := strings.EqualFold(candidates[a].node.Labels["gbnt.node.runtime.unikernel"], "true")
+					bUK := strings.EqualFold(candidates[b].node.Labels["gbnt.node.runtime.unikernel"], "true")
+					if aUK != bUK {
+						return aUK
+					}
+				}
 				// 1. If spread is enabled, prioritize nodes with fewer replicas of THIS service (anti-affinity)
 				if spread {
 					if candidates[a].serviceReplicas != candidates[b].serviceReplicas {
@@ -1439,12 +1641,18 @@ func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spr
 		}
 	}
 
+	taskRuntime := service.Runtime
+	if taskRuntime == "" {
+		taskRuntime = db.RuntimeDocker
+	}
+
 	if selectedNode != nil {
 		assignedNodeIDs[selectedNode.ID]++
 		task := db.Task{
 			ID:                uuid.New().String(),
 			ServiceID:         service.ID,
 			NodeID:            selectedNode.ID,
+			Runtime:           taskRuntime,
 			Status:            "pending", // executor will pick this up
 			CpuLimit:          service.CpuLimit,
 			MemoryLimit:       service.MemoryLimit,
@@ -1452,7 +1660,7 @@ func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spr
 			MemoryReservation: service.MemoryReservation,
 		}
 		db.DB.Create(&task)
-		slog.Info("scheduled service replica", "service", service.Name, "task_id", task.ID[:8], "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "spread", spread)
+		slog.Info("scheduled service replica", "service", service.Name, "runtime", taskRuntime, "task_id", task.ID[:8], "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "spread", spread)
 		return &task
 	}
 
@@ -1461,6 +1669,7 @@ func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spr
 		ID:                uuid.New().String(),
 		ServiceID:         service.ID,
 		NodeID:            "none",
+		Runtime:           taskRuntime,
 		Status:            "dead",
 		CpuLimit:          service.CpuLimit,
 		MemoryLimit:       service.MemoryLimit,

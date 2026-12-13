@@ -288,6 +288,8 @@ resource "local_file" "ansible_inventory" {
     worker_storage_ips = aws_instance.workers[*].private_ip
     ssh_user           = var.ssh_user
     ssh_key            = var.ssh_private_key_path
+    enable_unikernel   = var.enable_unikernel
+    unikernel_driver   = var.unikernel_driver
   })
   filename = "${path.module}/../../ansible/inventory.ini"
 }

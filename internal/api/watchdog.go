@@ -14,6 +14,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/monitor"
+	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
 // StartSelfHealingWatchdog periodically reconciles all services across cluster nodes.
@@ -84,9 +85,11 @@ func ReconcileClusterServices() (prunedCount int, rescheduledCount int) {
 		rescheduledCount += r
 	}
 
-	// Clean up orphaned gbnt-* Docker containers on the Manager host
+	// Clean up orphaned gbnt-* Docker containers and gbnt-uk-* Unikernels on the Manager host
 	orphanCount := docker.PruneOrphanContainers(validContainerNames)
 	prunedCount += orphanCount
+	ukOrphanCount := unikernel.PruneOrphanInstances(validContainerNames)
+	prunedCount += ukOrphanCount
 
 	if prunedCount > 0 || rescheduledCount > 0 {
 		slog.Info("reconciliation cycle finished", "pruned", prunedCount, "rescheduled", rescheduledCount)
@@ -234,9 +237,14 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 		var deadTasks []db.Task
 
 		for _, task := range tasks {
+			isUK := task.Runtime == db.RuntimeUnikernel || svc.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
 			cName := task.ContainerName
 			if cName == "" {
-				cName = "gbnt-" + task.ID
+				if isUK {
+					cName = unikernel.InstanceName(task.ID)
+				} else {
+					cName = "gbnt-" + task.ID
+				}
 			}
 
 			if task.Status == "running" || task.Status == "pulling" || task.Status == "starting" || task.Status == "pending" {
@@ -259,27 +267,47 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 					continue
 				}
 
-				// 2. If running on Manager, inspect container status in Docker
+				// 2. If running on Manager, inspect container/unikernel status
 				if task.NodeID == "node-local-manager" || strings.Contains(task.NodeID, "manager") {
-					status, err := docker.InspectContainerStatus(task.NodeID, cName)
-					if err != nil || status == "exited" || status == "dead" {
-						// Container exited or died in Docker!
-						// Try restart once if exited
-						if status == "exited" && docker.ExecuteNodeDockerAction(task.NodeID, cName, "start") == nil {
-							slog.Info("reconciler: restarted exited container", "container", cName)
-							runningTasks = append(runningTasks, task)
-							validContainerNames[cName] = true
+					if isUK {
+						status, err := unikernel.InspectStatus(cName)
+						if err != nil || status == "exited" || status == "dead" || status == "stopped" {
+							if (status == "exited" || status == "stopped") && unikernel.RestartInstance(cName) == nil {
+								slog.Info("reconciler: restarted exited unikernel", "instance", cName)
+								runningTasks = append(runningTasks, task)
+								validContainerNames[cName] = true
+								continue
+							}
+							slog.Warn("reconciler: unikernel dead/exited, marking dead", "task", task.ID[:8], "instance", cName)
+							db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+								"status": "dead",
+								"error":  "Unikernel exited or killed",
+							})
+							_ = unikernel.RemoveInstance(cName)
+							deadTasks = append(deadTasks, task)
 							continue
 						}
+					} else {
+						status, err := docker.InspectContainerStatus(task.NodeID, cName)
+						if err != nil || status == "exited" || status == "dead" {
+							// Container exited or died in Docker!
+							// Try restart once if exited
+							if status == "exited" && docker.ExecuteNodeDockerAction(task.NodeID, cName, "start") == nil {
+								slog.Info("reconciler: restarted exited container", "container", cName)
+								runningTasks = append(runningTasks, task)
+								validContainerNames[cName] = true
+								continue
+							}
 
-						slog.Warn("reconciler: container dead/exited in docker, marking dead", "task", task.ID[:8], "container", cName)
-						db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
-							"status": "dead",
-							"error":  "Container exited or killed in Docker",
-						})
-						_ = docker.RemoveContainerOnNode(task.NodeID, cName)
-						deadTasks = append(deadTasks, task)
-						continue
+							slog.Warn("reconciler: container dead/exited in docker, marking dead", "task", task.ID[:8], "container", cName)
+							db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+								"status": "dead",
+								"error":  "Container exited or killed in Docker",
+							})
+							_ = docker.RemoveContainerOnNode(task.NodeID, cName)
+							deadTasks = append(deadTasks, task)
+							continue
+						}
 					}
 				}
 
@@ -298,14 +326,10 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 			if len(stoppedTasks) > desired {
 				excess := stoppedTasks[desired:]
 				for _, et := range excess {
-					cName := et.ContainerName
-					if cName == "" {
-						cName = "gbnt-" + et.ID
-					}
-					_ = docker.RemoveContainerOnNode(et.NodeID, cName)
+					_ = StopTaskOnNode(et)
 					db.DB.Delete(&et)
 					prunedCount++
-					slog.Info("reconciler: pruned excess stopped container", "task", et.ID[:8], "service", svc.Name)
+					slog.Info("reconciler: pruned excess stopped instance", "task", et.ID[:8], "service", svc.Name)
 				}
 				stoppedTasks = stoppedTasks[:desired]
 			}
@@ -314,18 +338,18 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 			for _, st := range stoppedTasks {
 				cName := st.ContainerName
 				if cName == "" {
-					cName = "gbnt-" + st.ID
+					if st.Runtime == db.RuntimeUnikernel || svc.Runtime == db.RuntimeUnikernel {
+						cName = unikernel.InstanceName(st.ID)
+					} else {
+						cName = "gbnt-" + st.ID
+					}
 				}
 				validContainerNames[cName] = true
 			}
 
 			// Purge any dead tasks for this stopped service
 			for _, dt := range deadTasks {
-				cName := dt.ContainerName
-				if cName == "" {
-					cName = "gbnt-" + dt.ID
-				}
-				_ = docker.RemoveContainerOnNode(dt.NodeID, cName)
+				_ = StopTaskOnNode(dt)
 				db.DB.Delete(&dt)
 				prunedCount++
 				slog.Info("reconciler: pruned dead task from stopped service", "task", dt.ID[:8], "service", svc.Name)
@@ -360,11 +384,7 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 			// Excess running replicas: keep newest 'desired', prune older duplicates
 			excess := runningTasks[desired:]
 			for _, et := range excess {
-				cName := et.ContainerName
-				if cName == "" {
-					cName = "gbnt-" + et.ID
-				}
-				_ = docker.RemoveContainerOnNode(et.NodeID, cName)
+				_ = StopTaskOnNode(et)
 				db.DB.Delete(&et)
 				prunedCount++
 				slog.Info("reconciler: pruned excess running task", "task", et.ID[:8], "service", svc.Name)
@@ -373,11 +393,7 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 
 		// 2.2 Actively purge all dead tasks from running service
 		for _, dt := range deadTasks {
-			cName := dt.ContainerName
-			if cName == "" {
-				cName = "gbnt-" + dt.ID
-			}
-			_ = docker.RemoveContainerOnNode(dt.NodeID, cName)
+			_ = StopTaskOnNode(dt)
 			db.DB.Delete(&dt)
 			prunedCount++
 			slog.Info("reconciler: purged dead task from running service", "task", dt.ID[:8], "service", svc.Name)
@@ -385,11 +401,7 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 
 		// 2.3 Purge any leftover stopped tasks from a running service
 		for _, st := range stoppedTasks {
-			cName := st.ContainerName
-			if cName == "" {
-				cName = "gbnt-" + st.ID
-			}
-			_ = docker.RemoveContainerOnNode(st.NodeID, cName)
+			_ = StopTaskOnNode(st)
 			db.DB.Delete(&st)
 			prunedCount++
 			slog.Info("reconciler: purged stale stopped task from running service", "task", st.ID[:8], "service", svc.Name)

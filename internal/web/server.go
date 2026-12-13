@@ -49,6 +49,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/storage"
 	"github.com/gubernator-org/gubernator/internal/telemetry"
 	"github.com/gubernator-org/gubernator/internal/timesync"
+	"github.com/gubernator-org/gubernator/internal/unikernel"
 	"github.com/gubernator-org/gubernator/internal/updater"
 )
 
@@ -56,7 +57,7 @@ import (
 var flutterFS embed.FS
 
 // Version is the current version of Gubernator, populated by main or VERSION file.
-var Version = "v2.78.0"
+var Version = "v5.0.0"
 
 // GetVersion returns the compiled or dynamic version
 func GetVersion() string {
@@ -72,7 +73,7 @@ func GetVersion() string {
 			}
 		}
 	}
-	return "v2.59.0"
+	return "v5.0.0"
 }
 
 // envSlice handles both sequence/list (e.g. ["FOO=bar"]) and map (e.g. FOO: bar) formats for environment variables in YAML.
@@ -159,12 +160,17 @@ func (l *labelsMap) UnmarshalYAML(value *yaml.Node) error {
 // composeFile and composeService are local copies of the API types to avoid
 // circular imports (api → web → api). They must stay in sync with api.ComposeFile.
 type composeFile struct {
-	Name     string                    `yaml:"name"` // Top-level name in compose file
-	Services map[string]composeService `yaml:"services"`
+	Name       string                    `yaml:"name"`           // Top-level name in compose file
+	RuntimeExt string                    `yaml:"x-gbnt-runtime"` // Optional Gubernator runtime hint ("docker", "unikernel", "hybrid")
+	XRuntime   string                    `yaml:"x-runtime"`
+	Services   map[string]composeService `yaml:"services"`
 }
 
 type composeService struct {
 	Image       string     `yaml:"image"`
+	Runtime     string     `yaml:"runtime"`
+	RuntimeExt  string     `yaml:"x-gbnt-runtime"`
+	XRuntime    string     `yaml:"x-runtime"`
 	Ports       []string   `yaml:"ports"`
 	Environment envSlice   `yaml:"environment"` // handles both list and map formats
 	Volumes     []string   `yaml:"volumes"`
@@ -177,6 +183,35 @@ type composeService struct {
 			Constraints []string `yaml:"constraints"`
 		} `yaml:"placement"`
 	} `yaml:"deploy"`
+}
+
+func resolveWebComposeServices(compose *composeFile, explicitHint string) (stackRuntime string, svcRuntimes map[string]string, svcConfigs map[string]*db.UnikernelConfig) {
+	hint := strings.TrimSpace(explicitHint)
+	if hint == "" {
+		hint = compose.RuntimeExt
+	}
+	if hint == "" {
+		hint = compose.XRuntime
+	}
+	svcRuntimes = make(map[string]string, len(compose.Services))
+	svcConfigs = make(map[string]*db.UnikernelConfig, len(compose.Services))
+	var list []string
+	for name, srv := range compose.Services {
+		svcX := srv.RuntimeExt
+		if svcX == "" {
+			svcX = srv.XRuntime
+		}
+		rt, cfg := unikernel.ResolveServiceRuntime(
+			hint, srv.Runtime, svcX, srv.Image,
+			srv.Labels, srv.Deploy.Labels, srv.Deploy.Placement.Constraints,
+			"", "", string(srv.Command),
+		)
+		svcRuntimes[name] = rt
+		svcConfigs[name] = cfg
+		list = append(list, rt)
+	}
+	stackRuntime = unikernel.ComputeStackRuntime(list, hint)
+	return stackRuntime, svcRuntimes, svcConfigs
 }
 
 // webSelectOptimalNodeForStack selects a single host node for an entire Docker Compose stack.
@@ -288,7 +323,7 @@ func webSelectOptimalNodeForStack(constraints []string, targetNode string) (*db.
 				}
 
 				key := strings.TrimPrefix(leftSide, "node.labels.")
-				if nodeVal, exists := node.Labels[key]; !exists || nodeVal != val {
+				if nodeVal, exists := node.Labels[key]; !exists || !strings.EqualFold(nodeVal, val) {
 					matchesAll = false
 					break
 				}
@@ -297,6 +332,22 @@ func webSelectOptimalNodeForStack(constraints []string, targetNode string) (*db.
 
 		if matchesAll {
 			return &node, nil
+		}
+	}
+
+	// Fallback for minimal/legacy clusters without gbnt.node.runtime.unikernel labels
+	hasUKConstraint := false
+	for _, c := range constraints {
+		if strings.Contains(strings.ToLower(c), "gbnt.node.runtime.unikernel") {
+			hasUKConstraint = true
+			break
+		}
+	}
+	if hasUKConstraint {
+		for _, node := range orderedNodes {
+			if !strings.EqualFold(node.Labels["gbnt.node.runtime.unikernel"], "false") {
+				return &node, nil
+			}
 		}
 	}
 
@@ -388,6 +439,20 @@ func webScheduleService(service *db.Service, targetNode string) {
 						}
 					}
 				}
+				if matchesAll && service.Runtime == db.RuntimeUnikernel {
+					if strings.EqualFold(node.Labels["gbnt.node.runtime.unikernel"], "false") {
+						hasEnabled := false
+						for _, cand := range orderedNodes {
+							if !strings.EqualFold(cand.Labels["gbnt.node.runtime.unikernel"], "false") {
+								hasEnabled = true
+								break
+							}
+						}
+						if hasEnabled {
+							matchesAll = false
+						}
+					}
+				}
 				if matchesAll {
 					selectedNode = &node
 					break
@@ -395,11 +460,17 @@ func webScheduleService(service *db.Service, targetNode string) {
 			}
 		}
 
+		taskRuntime := service.Runtime
+		if taskRuntime == "" {
+			taskRuntime = db.RuntimeDocker
+		}
+
 		if selectedNode != nil {
 			task := db.Task{
 				ID:        uuid.New().String(),
 				ServiceID: service.ID,
 				NodeID:    selectedNode.ID,
+				Runtime:   taskRuntime,
 				Status:    "pending",
 			}
 			db.DB.Create(&task)
@@ -525,6 +596,7 @@ func StartDashboard() {
 
 		// Read-only queries (Accessible to admin, operator, readonly)
 		api.GET("/state", stateHandler)
+		api.GET("/runtime/capabilities", runtimeCapabilitiesHandler)
 		api.GET("/stack/:id/compose", getStackComposeHandler)
 		api.GET("/task/:id/logs", taskLogsHandler)
 		api.GET("/task/:id/inspect", taskInspectHandler)
@@ -1428,12 +1500,13 @@ func deleteStackHandler(c *gin.Context) {
 func deleteTaskHandler(c *gin.Context) {
 	id := c.Param("id")
 
-	// Stop the actual container first across local or remote host
+	// Stop the actual container or unikernel first across local or remote host
 	var task db.Task
 	if err := db.DB.First(&task, "id = ?", id).Error; err == nil && task.ContainerName != "" {
-		go func(nodeID, cName string) {
-			_ = docker.RemoveContainerOnNode(nodeID, cName)
-		}(task.NodeID, task.ContainerName)
+		rt := task.Runtime
+		go func(nodeID, cName, runtime string) {
+			_ = removeWorkloadOnNode(nodeID, cName, runtime)
+		}(task.NodeID, task.ContainerName, rt)
 	}
 
 	db.DB.Where("id = ?", id).Delete(&db.Task{})
@@ -1471,10 +1544,63 @@ func taskActionHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Task has no container assigned"})
 		return
 	}
+	if task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Interactive shell (/bin/sh) is not supported for unikernel workloads — unikernels have no OS shell or userspace.",
+		})
+		return
+	}
 
 	validActions := map[string]bool{"pause": true, "unpause": true, "restart": true, "start": true, "stop": true}
 	if !validActions[req.Action] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Unknown action"})
+		return
+	}
+
+	isUK := task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
+	if isUK {
+		if (req.Action == "pause" || req.Action == "unpause") && !unikernel.ActiveDriver().SupportsPause() {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": fmt.Sprintf("Action '%s' is not supported for unikernel workloads — the active unikernel VMM (%s) does not support pause/resume.", req.Action, unikernel.ActiveDriver().Name()),
+			})
+			return
+		}
+		if err := executeUnikernelActionOnNode(task.NodeID, task.ContainerName, req.Action); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to execute unikernel action: %v", err)})
+			return
+		}
+
+		now := time.Now()
+		updates := map[string]interface{}{"updated_at": now}
+		switch req.Action {
+		case "restart", "start":
+			updates["status"] = "running"
+			updates["created_at"] = now
+			updates["error"] = ""
+		case "stop":
+			updates["status"] = "stopped"
+			updates["container_ip"] = ""
+		}
+		db.DB.Model(&task).Updates(updates)
+
+		go aqueducts.GenerateHostsFile()
+		go aqueducts.GenerateCaddyfile()
+
+		sess := auth.ExtractUserSession(c)
+		actor := "system"
+		if sess != nil {
+			actor = sess.Username
+		}
+		logAudit(c, actor, "LOCAL", "UNIKERNEL_ACTION", "SUCCESS", fmt.Sprintf("Action '%s' executed on unikernel '%s' (task: %s, node: %s)", req.Action, task.ContainerName, task.ID, task.NodeID))
+
+		c.JSON(http.StatusOK, gin.H{
+			"status":     "ok",
+			"action":     req.Action,
+			"runtime":    db.RuntimeUnikernel,
+			"task_id":    task.ID,
+			"container":  task.ContainerName,
+			"new_status": updates["status"],
+		})
 		return
 	}
 
@@ -1607,6 +1733,28 @@ func taskLogsHandler(c *gin.Context) {
 		return
 	}
 
+	isUK := task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
+	if isUK {
+		if node, isRemote := resolveRemoteWorkerNode(task.NodeID); isRemote {
+			remoteCmd := unikernel.RemoteLogsCommand(task.ContainerName, 200)
+			sshArgs := getNodeSSHArgs(node.IP, false, remoteCmd)
+			out, err := exec.Command("ssh", sshArgs...).CombinedOutput()
+			if err != nil {
+				c.JSON(http.StatusOK, gin.H{"logs": fmt.Sprintf("[Centurion %s (%s)] Unikernel %s\nStatus: %s\nOutput: %s\nError: %v", node.ID, node.IP, task.ContainerName, task.Status, string(out), err)})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"logs": string(out)})
+			return
+		}
+		logs, err := unikernel.GetLogs(task.ContainerName, 200)
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"logs": fmt.Sprintf("[Unikernel %s - %s]\nStatus: %s\nError: %v", task.ID[:8], task.ContainerName, task.Status, err)})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"logs": logs})
+		return
+	}
+
 	// 1. If container is on a remote worker node -> query via SSH
 	if node, isRemote := resolveRemoteWorkerNode(task.NodeID); isRemote {
 		remoteCmd := fmt.Sprintf("sudo docker logs --tail 200 %s", task.ContainerName)
@@ -1641,10 +1789,25 @@ func taskInspectHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Task has no container assigned"})
 		return
 	}
+	if task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Interactive shell (/bin/sh) is not supported for unikernel workloads — unikernels have no OS shell or userspace.",
+		})
+		return
+	}
 
 	var out []byte
 	var err error
-	if node, isRemote := resolveRemoteWorkerNode(task.NodeID); isRemote {
+	isUK := task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
+	if isUK {
+		if node, isRemote := resolveRemoteWorkerNode(task.NodeID); isRemote {
+			remoteCmd := unikernel.RemoteInspectCommand(task.ContainerName)
+			sshArgs := getNodeSSHArgs(node.IP, false, remoteCmd)
+			out, err = exec.Command("ssh", sshArgs...).Output()
+		} else {
+			out, err = unikernel.InspectJSON(task.ContainerName)
+		}
+	} else if node, isRemote := resolveRemoteWorkerNode(task.NodeID); isRemote {
 		remoteCmd := fmt.Sprintf("sudo docker inspect %s", task.ContainerName)
 		sshArgs := getNodeSSHArgs(node.IP, false, remoteCmd)
 		out, err = exec.Command("ssh", sshArgs...).Output()
@@ -1675,6 +1838,12 @@ func taskShellHandler(c *gin.Context) {
 	}
 	if task.ContainerName == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Task has no container assigned"})
+		return
+	}
+	if task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Interactive shell (/bin/sh) is not supported for unikernel workloads — unikernels have no OS shell or userspace.",
+		})
 		return
 	}
 
@@ -1765,7 +1934,16 @@ func updateStackComposeHandler(c *gin.Context) {
 	// Replace placeholders like {{stack.name}} with the actual stack name
 	composeRaw := strings.ReplaceAll(req.Compose, "{{stack.name}}", stack.Name)
 
-	if res := db.DB.Model(&db.Stack{}).Where("id = ?", id).Update("raw_compose_file", composeRaw); res.Error != nil {
+	updates := map[string]interface{}{
+		"raw_compose_file": composeRaw,
+	}
+	var parsedCompose composeFile
+	if err := yaml.Unmarshal([]byte(composeRaw), &parsedCompose); err == nil {
+		stackRT, _, _ := resolveWebComposeServices(&parsedCompose, "")
+		updates["runtime"] = stackRT
+	}
+
+	if res := db.DB.Model(&db.Stack{}).Where("id = ?", id).Updates(updates); res.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update compose"})
 		return
 	}
@@ -2023,6 +2201,7 @@ func deployStackHandler(c *gin.Context) {
 		Name           string `json:"name"`
 		Compose        string `json:"compose" binding:"required"`
 		TargetNode     string `json:"target_node"`
+		Runtime        string `json:"runtime"`
 		Force          bool   `json:"force"`
 		AutoRemapPorts bool   `json:"auto_remap_ports"`
 	}
@@ -2107,15 +2286,33 @@ func deployStackHandler(c *gin.Context) {
 		db.DB.Where("id = ?", existing.ID).Delete(&db.Stack{})
 	}
 
+	stackRuntime, svcRuntimes, svcUKConfigs := resolveWebComposeServices(&compose, req.Runtime)
+
 	var allStackConstraints []string
-	for _, srvDef := range compose.Services {
+	for srvName, srvDef := range compose.Services {
 		allStackConstraints = append(allStackConstraints, srvDef.Deploy.Placement.Constraints...)
+		if svcRuntimes[srvName] == db.RuntimeUnikernel {
+			allStackConstraints = append(allStackConstraints, "gbnt.node.runtime.unikernel==true")
+			if cfg := svcUKConfigs[srvName]; cfg != nil && cfg.KVM == "true" {
+				allStackConstraints = append(allStackConstraints, "gbnt.node.unikernel.kvm==true")
+			}
+		}
 	}
 
 	selectedNode, err := webSelectOptimalNodeForStack(allStackConstraints, req.TargetNode)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
-		return
+		if stackRuntime == db.RuntimeHybrid && (req.TargetNode == "" || req.TargetNode == "auto") {
+			// Split hybrid stack across specialized nodes if no single node matches both
+			selectedNode = &db.Node{ID: ""}
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
+			return
+		}
+	}
+
+	stackNodeID := selectedNode.ID
+	if stackNodeID == "" {
+		stackNodeID = "multi-host"
 	}
 
 	stackID := uuid.New().String()
@@ -2123,7 +2320,8 @@ func deployStackHandler(c *gin.Context) {
 		ID:             stackID,
 		Name:           stackName,
 		RawComposeFile: composeRaw,
-		NodeID:         selectedNode.ID,
+		NodeID:         stackNodeID,
+		Runtime:        stackRuntime,
 	}
 	db.DB.Create(&stack)
 
@@ -2146,6 +2344,8 @@ func deployStackHandler(c *gin.Context) {
 			StackID:         stackID,
 			Name:            srvName,
 			Image:           srvDef.Image,
+			Runtime:         svcRuntimes[srvName],
+			UnikernelConfig: svcUKConfigs[srvName],
 			DesiredReplicas: replicas,
 			Constraints:     constraints,
 			Ports:           srvDef.Ports,
@@ -2224,6 +2424,8 @@ func saveStackHandler(c *gin.Context) {
 		return
 	}
 
+	stackRuntime, svcRuntimes, svcUKConfigs := resolveWebComposeServices(&compose, "")
+
 	var stack db.Stack
 	isNew := true
 
@@ -2250,15 +2452,17 @@ func saveStackHandler(c *gin.Context) {
 			Name:           stackName,
 			RawComposeFile: composeRaw,
 			NodeID:         nodeID,
+			Runtime:        stackRuntime,
 		}
 		if err := db.DB.Create(&stack).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to save stack: %v", err)})
 			return
 		}
 	} else {
-		// Existing stack: update name & raw compose file
+		// Existing stack: update name, raw compose file, and runtime
 		stack.Name = stackName
 		stack.RawComposeFile = composeRaw
+		stack.Runtime = stackRuntime
 		if req.TargetNode != "" && req.TargetNode != "auto" {
 			stack.NodeID = req.TargetNode
 		}
@@ -2292,6 +2496,8 @@ func saveStackHandler(c *gin.Context) {
 				StackID:         stack.ID,
 				Name:            srvName,
 				Image:           srvDef.Image,
+				Runtime:         svcRuntimes[srvName],
+				UnikernelConfig: svcUKConfigs[srvName],
 				DesiredReplicas: replicas,
 				Constraints:     constraints,
 				Ports:           srvDef.Ports,
@@ -2486,6 +2692,12 @@ func redeployStackHandler(c *gin.Context) {
 		return
 	}
 
+	stackRuntime, svcRuntimes, svcUKConfigs := resolveWebComposeServices(&compose, "")
+	if stack.Runtime != stackRuntime {
+		stack.Runtime = stackRuntime
+		db.DB.Model(&stack).Update("runtime", stackRuntime)
+	}
+
 	// 2. Load existing services for this stack, indexed by name
 	var existingServices []db.Service
 	db.DB.Where("stack_id = ?", id).Find(&existingServices)
@@ -2507,7 +2719,7 @@ func redeployStackHandler(c *gin.Context) {
 			// Redeploy explicitly tears down old containers and recreates fresh ones
 			slog.Info("redeploy: recreating service tasks", "service", srvName, "replicas", newReplicas)
 			stopAllTasksForService(existing.ID)
-			updateServiceRecord(&existing, srvDef, newReplicas)
+			updateServiceRecord(&existing, srvDef, newReplicas, svcRuntimes[srvName], svcUKConfigs[srvName])
 			webScheduleService(&existing, "")
 			summary = append(summary, fmt.Sprintf("%s: redeployed (%d replicas)", srvName, newReplicas))
 			delete(existingByName, srvName)
@@ -2527,6 +2739,8 @@ func redeployStackHandler(c *gin.Context) {
 				StackID:         id,
 				Name:            srvName,
 				Image:           srvDef.Image,
+				Runtime:         svcRuntimes[srvName],
+				UnikernelConfig: svcUKConfigs[srvName],
 				DesiredReplicas: newReplicas,
 				Constraints:     constraints,
 				Ports:           srvDef.Ports,
@@ -2665,6 +2879,77 @@ func executeContainerDockerAction(nodeID, containerName, action string) error {
 	return docker.ExecuteNodeDockerAction(nodeID, containerName, action)
 }
 
+func executeUnikernelActionOnNode(nodeID, instanceName, action string) error {
+	if node, isRemote := resolveRemoteWorkerNode(nodeID); isRemote {
+		remoteCmd := unikernel.RemoteActionCommand(instanceName, action)
+		sshArgs := getNodeSSHArgs(node.IP, false, remoteCmd)
+		out, err := exec.Command("ssh", sshArgs...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("remote unikernel %s failed on %s: %s (%w)", action, node.IP, strings.TrimSpace(string(out)), err)
+		}
+		return nil
+	}
+	return unikernel.ExecuteLocalAction(instanceName, action)
+}
+
+func removeWorkloadOnNode(nodeID, instanceName, runtime string) error {
+	if runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(instanceName) {
+		if node, isRemote := resolveRemoteWorkerNode(nodeID); isRemote {
+			remoteCmd := unikernel.RemoteStopCommand(instanceName)
+			sshArgs := getNodeSSHArgs(node.IP, false, remoteCmd)
+			out, err := exec.Command("ssh", sshArgs...).CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("remote unikernel remove failed on %s: %s (%w)", node.IP, strings.TrimSpace(string(out)), err)
+			}
+			return nil
+		}
+		return unikernel.RemoveInstance(instanceName)
+	}
+	return docker.RemoveContainerOnNode(nodeID, instanceName)
+}
+
+func runtimeCapabilitiesHandler(c *gin.Context) {
+	var nodes []db.Node
+	db.DB.Find(&nodes)
+
+	type nodeRuntimeInfo struct {
+		ID                 string `json:"id"`
+		IP                 string `json:"ip"`
+		Role               string `json:"role"`
+		Status             string `json:"status"`
+		DockerAvailable    bool   `json:"docker_available"`
+		UnikernelAvailable bool   `json:"unikernel_available"`
+		UnikernelDriver    string `json:"unikernel_driver"`
+		KVMAvailable       bool   `json:"kvm_available"`
+	}
+
+	out := make([]nodeRuntimeInfo, 0, len(nodes))
+	for _, n := range nodes {
+		dockerOK := !strings.EqualFold(n.Labels["gbnt.node.runtime.docker"], "false")
+		ukOK := strings.EqualFold(n.Labels["gbnt.node.runtime.unikernel"], "true")
+		kvmOK := strings.EqualFold(n.Labels["gbnt.node.unikernel.kvm"], "true")
+		drv := n.Labels["gbnt.node.unikernel.driver"]
+		if drv == "" {
+			drv = "kraft"
+		}
+		out = append(out, nodeRuntimeInfo{
+			ID:                 n.ID,
+			IP:                 n.IP,
+			Role:               n.Role,
+			Status:             n.Status,
+			DockerAvailable:    dockerOK,
+			UnikernelAvailable: ukOK,
+			UnikernelDriver:    drv,
+			KVMAvailable:       kvmOK,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"local": unikernel.DetectLocalCapabilities(),
+		"nodes": out,
+	})
+}
+
 func stopStackHandler(c *gin.Context) {
 	id := c.Param("id")
 
@@ -2726,22 +3011,31 @@ func stopStackHandler(c *gin.Context) {
 		db.DB.Where("service_id = ?", svc.ID).Order("created_at desc").Find(&tasks)
 
 		for i, task := range tasks {
+			isUK := task.Runtime == db.RuntimeUnikernel || svc.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
 			cName := task.ContainerName
 			if cName == "" {
-				cName = "gbnt-" + task.ID
+				if isUK {
+					cName = unikernel.InstanceName(task.ID)
+				} else {
+					cName = "gbnt-" + task.ID
+				}
 			}
 
 			if i < desired {
 				// Keep newest 'desired' tasks as stopped
-				_ = docker.ExecuteNodeDockerAction(task.NodeID, cName, "stop")
+				if isUK {
+					_ = executeUnikernelActionOnNode(task.NodeID, cName, "stop")
+				} else {
+					_ = docker.ExecuteNodeDockerAction(task.NodeID, cName, "stop")
+				}
 				db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
 					"status":       "stopped",
 					"container_ip": "",
 				})
 				stoppedCount++
 			} else {
-				// Extra/older dead or duplicate task: forcibly remove container and purge from DB
-				_ = docker.RemoveContainerOnNode(task.NodeID, cName)
+				// Extra/older dead or duplicate task: forcibly remove workload and purge from DB
+				_ = removeWorkloadOnNode(task.NodeID, cName, task.Runtime)
 				db.DB.Delete(&task)
 			}
 		}
@@ -2802,37 +3096,53 @@ func startStackHandler(c *gin.Context) {
 			for _, extra := range tasks[desired:] {
 				cName := extra.ContainerName
 				if cName == "" {
-					cName = "gbnt-" + extra.ID
+					if extra.Runtime == db.RuntimeUnikernel || svc.Runtime == db.RuntimeUnikernel {
+						cName = unikernel.InstanceName(extra.ID)
+					} else {
+						cName = "gbnt-" + extra.ID
+					}
 				}
-				_ = docker.RemoveContainerOnNode(extra.NodeID, cName)
+				_ = removeWorkloadOnNode(extra.NodeID, cName, extra.Runtime)
 				db.DB.Delete(&extra)
 			}
 		}
 	}
 
-	// Try starting existing stopped containers first
+	// Try starting existing stopped containers/unikernels first
 	startedCount := 0
 	for _, svc := range services {
 		var tasks []db.Task
 		db.DB.Where("service_id = ? AND container_name != ''", svc.ID).Find(&tasks)
 		for _, task := range tasks {
+			isUK := task.Runtime == db.RuntimeUnikernel || svc.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
 			cName := task.ContainerName
 			if cName == "" {
-				cName = "gbnt-" + task.ID
+				if isUK {
+					cName = unikernel.InstanceName(task.ID)
+				} else {
+					cName = "gbnt-" + task.ID
+				}
 			}
-			err := docker.ExecuteNodeDockerAction(task.NodeID, cName, "start")
+			var err error
+			if isUK {
+				err = executeUnikernelActionOnNode(task.NodeID, cName, "start")
+			} else {
+				err = docker.ExecuteNodeDockerAction(task.NodeID, cName, "start")
+			}
 			if err == nil {
 				now := time.Now()
 				updates := map[string]interface{}{
 					"status":     "running",
 					"updated_at": now,
 				}
-				if details, err := docker.InspectContainerDetails(task.NodeID, cName); err == nil && details != nil {
-					if !details.StartedAt.IsZero() {
-						updates["created_at"] = details.StartedAt
-					}
-					if details.IPAddress != "" {
-						updates["container_ip"] = details.IPAddress
+				if !isUK {
+					if details, err := docker.InspectContainerDetails(task.NodeID, cName); err == nil && details != nil {
+						if !details.StartedAt.IsZero() {
+							updates["created_at"] = details.StartedAt
+						}
+						if details.IPAddress != "" {
+							updates["container_ip"] = details.IPAddress
+						}
 					}
 				}
 				db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(updates)
@@ -2911,23 +3221,35 @@ func restartStackHandler(c *gin.Context) {
 		var tasks []db.Task
 		db.DB.Where("service_id = ? AND container_name != ''", svc.ID).Find(&tasks)
 		for _, task := range tasks {
+			isUK := task.Runtime == db.RuntimeUnikernel || svc.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
 			cName := task.ContainerName
 			if cName == "" {
-				cName = "gbnt-" + task.ID
+				if isUK {
+					cName = unikernel.InstanceName(task.ID)
+				} else {
+					cName = "gbnt-" + task.ID
+				}
 			}
-			err := docker.ExecuteNodeDockerAction(task.NodeID, cName, "restart")
+			var err error
+			if isUK {
+				err = executeUnikernelActionOnNode(task.NodeID, cName, "restart")
+			} else {
+				err = docker.ExecuteNodeDockerAction(task.NodeID, cName, "restart")
+			}
 			if err == nil {
 				now := time.Now()
 				updates := map[string]interface{}{
 					"status":     "running",
 					"updated_at": now,
 				}
-				if details, err := docker.InspectContainerDetails(task.NodeID, cName); err == nil && details != nil {
-					if !details.StartedAt.IsZero() {
-						updates["created_at"] = details.StartedAt
-					}
-					if details.IPAddress != "" {
-						updates["container_ip"] = details.IPAddress
+				if !isUK {
+					if details, err := docker.InspectContainerDetails(task.NodeID, cName); err == nil && details != nil {
+						if !details.StartedAt.IsZero() {
+							updates["created_at"] = details.StartedAt
+						}
+						if details.IPAddress != "" {
+							updates["container_ip"] = details.IPAddress
+						}
 					}
 				}
 				db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(updates)
@@ -3178,7 +3500,7 @@ func stopAllTasksForService(serviceID string) {
 
 // updateServiceRecord updates an existing service's definition in the DB
 // to match the new compose values, then persists the change.
-func updateServiceRecord(svc *db.Service, newDef composeService, replicas int) {
+func updateServiceRecord(svc *db.Service, newDef composeService, replicas int, runtime string, ukCfg *db.UnikernelConfig) {
 	constraints := append([]string{}, newDef.Deploy.Placement.Constraints...)
 	for k, v := range newDef.Labels {
 		constraints = append(constraints, fmt.Sprintf("%s=%s", k, v))
@@ -3188,6 +3510,10 @@ func updateServiceRecord(svc *db.Service, newDef composeService, replicas int) {
 	}
 
 	svc.Image = newDef.Image
+	if runtime != "" {
+		svc.Runtime = runtime
+	}
+	svc.UnikernelConfig = ukCfg
 	svc.Ports = newDef.Ports
 	svc.Env = newDef.Environment
 	svc.Volumes = newDef.Volumes
@@ -3265,11 +3591,15 @@ func scaleServiceDown(svc *db.Service, count int) {
 	}
 }
 
-// stopContainerByName calls docker stop + rm on a named container across its host Centurion.
+// stopContainerByName calls docker or unikernel stop + rm on a named workload across its host Centurion.
 func stopContainerByName(name string) {
 	var task db.Task
 	if err := db.DB.Where("container_name = ?", name).First(&task).Error; err == nil && task.NodeID != "" {
-		_ = docker.RemoveContainerOnNode(task.NodeID, name)
+		_ = removeWorkloadOnNode(task.NodeID, name, task.Runtime)
+		return
+	}
+	if unikernel.IsUnikernelInstanceName(name) {
+		_ = unikernel.RemoveInstance(name)
 		return
 	}
 	_ = exec.Command("docker", "stop", name).Run()

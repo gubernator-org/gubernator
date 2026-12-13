@@ -63,3 +63,15 @@ variable "root_volume_size" {
   type        = number
   default     = 30
 }
+
+variable "enable_unikernel" {
+  description = "Enable Unikernel runtime engine provisioning (Unikraft / QEMU / KVM)"
+  type        = bool
+  default     = true
+}
+
+variable "unikernel_driver" {
+  description = "Default Unikernel runtime driver (kraft | firecracker)"
+  type        = string
+  default     = "kraft"
+}

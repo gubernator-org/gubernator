@@ -94,9 +94,10 @@ func NodeJoinHandler(c *gin.Context) {
 
 // HeartbeatRequest represents the payload for node heartbeats
 type HeartbeatRequest struct {
-	ID          string `json:"id" binding:"required"`
-	CaddyStatus string `json:"caddy_status"`
-	Caddyfile   string `json:"caddyfile"`
+	ID            string            `json:"id" binding:"required"`
+	CaddyStatus   string            `json:"caddy_status"`
+	Caddyfile     string            `json:"caddyfile"`
+	RuntimeLabels map[string]string `json:"runtime_labels,omitempty"`
 }
 
 // NodeHeartbeatHandler Node Heartbeat.
@@ -139,6 +140,27 @@ func NodeHeartbeatHandler(c *gin.Context) {
 	}
 
 	db.DB.Model(&db.Node{}).Where("id = ?", req.ID).Updates(updates)
+
+	if len(req.RuntimeLabels) > 0 {
+		if existingNode.Labels == nil {
+			existingNode.Labels = make(map[string]string)
+		}
+		changed := false
+		for _, k := range []string{
+			"gbnt.node.runtime.docker",
+			"gbnt.node.runtime.unikernel",
+			"gbnt.node.unikernel.driver",
+			"gbnt.node.unikernel.kvm",
+		} {
+			if v, ok := req.RuntimeLabels[k]; ok && v != "" && existingNode.Labels[k] != v {
+				existingNode.Labels[k] = v
+				changed = true
+			}
+		}
+		if changed {
+			_ = db.DB.Save(&existingNode).Error
+		}
+	}
 
 	// Ensure Worker Core & SRE Stacks are synced in DB
 	coredns.SyncWorkerCoreStacks(db.DB)

@@ -13,6 +13,7 @@ import '../../widgets/autoscale_dialog.dart';
 import '../../widgets/save_server_stack_dialog.dart';
 import '../../widgets/save_pc_stack_dialog.dart';
 import '../../utils/clipboard_service.dart';
+import '../../utils/runtime_capabilities.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/shell_dialog.dart';
 import '../../widgets/common_widgets.dart';
@@ -48,6 +49,7 @@ class LegionsPage extends StatefulWidget {
 class _LegionsPageState extends State<LegionsPage> {
   String _searchQuery = '';
   String _selectedGroup = 'deployed'; // 'deployed', 'base', 'all'
+  String _selectedRuntimeFilter = 'all'; // 'all', 'docker', 'unikernel', 'hybrid'
   int? _sortColumnIndex;
   bool _sortAscending = true;
   final ScrollController _horizontalScrollController = ScrollController();
@@ -277,14 +279,23 @@ class _LegionsPageState extends State<LegionsPage> {
       filteredStacks = allMatching;
     }
 
+    final dockerCount = filteredStacks.where((s) => s.isDocker).length;
+    final unikernelCount = filteredStacks.where((s) => s.isUnikernel).length;
+    final hybridCount = filteredStacks.where((s) => s.isHybrid).length;
+
+    if (_selectedRuntimeFilter != 'all') {
+      filteredStacks = filteredStacks.where((s) => s.runtime == _selectedRuntimeFilter).toList();
+    }
+
     // Apply sorting
     if (_sortColumnIndex != null) {
       Comparable Function(StackModel s) getField;
       switch (_sortColumnIndex) {
         case 1: getField = (s) => s.id; break;
-        case 2: getField = (s) => s.name; break;
-        case 4: getField = (s) => s.nodeId; break;
-        case 5: getField = (s) => s.createdAt; break;
+        case 2: getField = (s) => s.runtime; break;
+        case 3: getField = (s) => s.name; break;
+        case 5: getField = (s) => s.nodeId; break;
+        case 6: getField = (s) => s.createdAt; break;
         default: getField = (s) => s.id;
       }
       filteredStacks.sort((a, b) {
@@ -342,7 +353,10 @@ class _LegionsPageState extends State<LegionsPage> {
                 ],
               ),
               const SizedBox(height: 16),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SegmentedButton<String>(
                     segments: [
@@ -370,8 +384,45 @@ class _LegionsPageState extends State<LegionsPage> {
                       visualDensity: VisualDensity.compact,
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
+                  SegmentedButton<String>(
+                    segments: [
+                      const ButtonSegment(
+                        value: 'all',
+                        label: Text('All Runtimes'),
+                      ),
+                      ButtonSegment(
+                        value: 'docker',
+                        icon: const RuntimeIcon(runtime: 'docker', size: 15),
+                        label: Text('Docker ($dockerCount)'),
+                      ),
+                      ButtonSegment(
+                        value: 'unikernel',
+                        icon: const RuntimeIcon(runtime: 'unikernel', size: 15),
+                        label: Text('Unikernel ($unikernelCount)'),
+                      ),
+                      ButtonSegment(
+                        value: 'hybrid',
+                        icon: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            RuntimeIcon(runtime: 'docker', size: 13),
+                            SizedBox(width: 2),
+                            RuntimeIcon(runtime: 'unikernel', size: 13),
+                          ],
+                        ),
+                        label: Text('Hybrid ($hybridCount)'),
+                      ),
+                    ],
+                    selected: {_selectedRuntimeFilter},
+                    onSelectionChanged: (newSelection) {
+                      setState(() => _selectedRuntimeFilter = newSelection.first);
+                    },
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 260,
                     child: TextField(
                       decoration: const InputDecoration(
                         hintText: 'Search stacks by name or ID...',
@@ -454,6 +505,13 @@ class _LegionsPageState extends State<LegionsPage> {
                               ),
                               DataColumn(
                                 label: const Text('ID'),
+                                onSort: (col, asc) => setState(() {
+                                  _sortColumnIndex = col;
+                                  _sortAscending = asc;
+                                }),
+                              ),
+                              DataColumn(
+                                label: const Text('RUNTIME'),
                                 onSort: (col, asc) => setState(() {
                                   _sortColumnIndex = col;
                                   _sortAscending = asc;
@@ -584,7 +642,9 @@ class _LegionsPageState extends State<LegionsPage> {
             ),
           ],
         )),
-        // 2. NAME (with green dot + icon + badge + name)
+        // 2. RUNTIME (Blue Docker icon, Orange Unikernel icon, or both for Hybrid)
+        DataCell(RuntimeBadge(runtime: s.runtime, showLabel: true)),
+        // 3. NAME (with green dot + icon + badge + name)
         DataCell(
           InkWell(
             onTap: () => widget.onViewStackContainers?.call(s.name),
@@ -938,6 +998,7 @@ class _LegionsPageState extends State<LegionsPage> {
           cells: [
             const DataCell(SizedBox.shrink()),
             const DataCell(Text('-')),
+            const DataCell(Text('-')),
             DataCell(
               Padding(
                 padding: const EdgeInsets.only(left: 12),
@@ -946,7 +1007,7 @@ class _LegionsPageState extends State<LegionsPage> {
                     const Icon(Icons.info_outline, size: 14, color: Colors.grey),
                     const SizedBox(width: 6),
                     Text(
-                      'No active containers running for this stack',
+                      'No active containers or unikernels running for this stack',
                       style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: theme.colorScheme.onSurface.withValues(alpha: 0.5)),
                     ),
                   ],
@@ -992,8 +1053,11 @@ class _LegionsPageState extends State<LegionsPage> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.view_in_ar, size: 13, color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
-                const SizedBox(width: 4),
+                RuntimeIcon(
+                  runtime: t.runtime == 'unikernel' || (svc?.isUnikernel ?? false) ? 'unikernel' : 'docker',
+                  size: 14,
+                ),
+                const SizedBox(width: 6),
                 SelectableText(
                   t.id.length > 8 ? t.id.substring(0, 8) : t.id,
                   style: const TextStyle(fontFamily: 'Courier New', fontSize: 12),
@@ -1001,18 +1065,26 @@ class _LegionsPageState extends State<LegionsPage> {
                 const SizedBox(width: 2),
                 IconButton(
                   icon: const Icon(Icons.copy, size: 12),
-                  tooltip: 'Copy Container ID',
+                  tooltip: 'Copy Instance ID',
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                   onPressed: () {
                     ClipboardService.copy(t.id);
-                    _showSnackBar('Copied Container ID!');
+                    _showSnackBar('Copied Instance ID!');
                   },
                 ),
               ],
             ),
           ),
-          // 2. NAME (Indented with green dot + container/service name, exactly like screenshot)
+          // 2. RUNTIME
+          DataCell(
+            RuntimeBadge(
+              runtime: t.runtime == 'unikernel' || (svc?.isUnikernel ?? false) ? 'unikernel' : 'docker',
+              showLabel: true,
+              compact: true,
+            ),
+          ),
+          // 3. NAME (Indented with green dot + container/service name)
           DataCell(
             Padding(
               padding: const EdgeInsets.only(left: 12),

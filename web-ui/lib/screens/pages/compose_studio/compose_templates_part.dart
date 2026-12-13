@@ -542,4 +542,62 @@ const Map<String, String> _starterTemplates = {
       - "ingress.host=ui.analytics.gbnt.local"
       - "gbnt.caddy.port=8080"
 ''',
+    '[Unikernel] Unikraft NGINX Edge MicroVM': '''name: uk-nginx-edge
+
+services:
+  edge:
+    image: unikraft.org/nginx:1.25
+    runtime: unikernel
+    ports:
+      - "8080:80"
+    labels:
+      - "ingress.host=edge.gbnt.local"
+      - "gbnt.caddy.port=8080"
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=2"
+      - "gbnt.unikernel.memory=256M"
+      - "gbnt.unikernel.kvm=auto"
+      - "gbnt.unikernel.rootfs=initrd"
+      - "gbnt.node.runtime.unikernel=true"
+''',
+    '[Unikernel] Unikraft Redis Cache MicroVM': '''name: uk-redis-cache
+
+services:
+  cache:
+    image: unikraft.org/redis:7.0
+    runtime: unikernel
+    ports:
+      - "6379:6379"
+    labels:
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.memory=512M"
+      - "gbnt.unikernel.kvm=auto"
+      - "gbnt.unikernel.rootfs=initrd"
+''',
+    '[Hybrid] Unikernel Gateway + Postgres Docker': '''name: hybrid-shop-api
+
+services:
+  gateway:
+    image: unikraft.org/nginx:1.25
+    runtime: unikernel
+    ports:
+      - "8088:80"
+    labels:
+      - "ingress.host=shop.gbnt.local"
+      - "gbnt.caddy.port=8088"
+      - "gbnt.unikernel.plat=qemu"
+      - "gbnt.unikernel.vcpus=1"
+      - "gbnt.unikernel.memory=256M"
+      - "gbnt.unikernel.kvm=auto"
+
+  database:
+    image: postgres:16-alpine
+    runtime: docker
+    environment:
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: shop
+    volumes:
+      - /var/contenedores/shop-pg:/var/lib/postgresql/data
+''',
 };
