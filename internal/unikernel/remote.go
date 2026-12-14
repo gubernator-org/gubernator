@@ -241,6 +241,18 @@ func RemoteLogsCommand(instanceName string, tail int) string {
 	return fmt.Sprintf("(%s logs %s 2>/dev/null || sudo cat %s 2>/dev/null) | tail -n %d", kraft, qName, qLog, tail)
 }
 
+// RemoteLogsFollowCommand builds a shell command to stream live serial console logs
+// from a remote worker unikernel (`kraft logs -f` with fallback to `tail -F`).
+func RemoteLogsFollowCommand(instanceName string, tail int) string {
+	if tail <= 0 {
+		tail = 200
+	}
+	kraft := remoteKraftPrefix()
+	qName := shellQuote(instanceName)
+	qLog := shellQuote(fmt.Sprintf("/var/lib/gubernator/unikernels/%s/console.log", instanceName))
+	return fmt.Sprintf("%s logs -f %s 2>/dev/null || sudo tail -n %d -F %s", kraft, qName, tail, qLog)
+}
+
 // RemoteInspectCommand builds a shell command to inspect a worker unikernel in JSON.
 func RemoteInspectCommand(instanceName string) string {
 	kraft := remoteKraftPrefix()

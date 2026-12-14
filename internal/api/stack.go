@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/db"
@@ -958,19 +960,15 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 		}
 	}
 
-	// Clean up existing stack with the same name if redeploying
+	// Look up an existing stack with the same name without touching it yet: the node
+	// must be chosen before anything is torn down, so a scheduling failure leaves the
+	// running stack intact.
 	var existingStack db.Stack
+	hasExisting := false
 	if err := db.DB.Where("name = ?", stackName).First(&existingStack).Error; err == nil {
-		slog.Info("redeploying existing stack, stopping previous containers", "name", stackName, "old_id", existingStack.ID)
-		StopStackContainers(existingStack.ID)
-
-		var oldServices []db.Service
-		db.DB.Where("stack_id = ?", existingStack.ID).Find(&oldServices)
-		for _, s := range oldServices {
-			db.DB.Where("service_id = ?", s.ID).Delete(&db.Task{})
-		}
-		db.DB.Where("stack_id = ?", existingStack.ID).Delete(&db.Service{})
-		db.DB.Where("id = ?", existingStack.ID).Delete(&db.Stack{})
+		hasExisting = true
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, fmt.Errorf("failed to look up existing stack %q: %w", stackName, err)
 	}
 
 	// Determine stack runtime hint & per-service runtimes (supports Docker, Unikernel, and Hybrid stacks)
@@ -1018,7 +1016,7 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 	var stackNodeID string
 
 	if multiHost {
-		stackNodeID = "multi-host"
+		stackNodeID = MultiHostNodeID
 		slog.Info("scheduling stack in multi-host distributed mode", "stack", stackName, "runtime", stackRuntime)
 	} else {
 		// 1. Collect all constraints across all services to schedule the Stack as an atomic unit
@@ -1039,24 +1037,50 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			}
 		}
 
-		// 2. Select the optimal node for the ENTIRE Stack (balances stacks across hosts)
-		var err error
-		selectedNode, err = SelectOptimalNodeForStack(allStackConstraints, targetNode)
-		if err != nil {
-			// For Hybrid stacks with auto placement, gracefully fall back to per-service multi-host scheduling
-			// so Docker services land on Docker nodes and Unikernel services land on Unikernel nodes.
-			if stackRuntime == db.RuntimeHybrid && (targetNode == "" || targetNode == "auto") {
-				multiHost = true
-				stackNodeID = "multi-host"
-				slog.Info("hybrid stack split across specialized nodes (no single node matched all constraints)", "stack", stackName)
+		// 2. Select the optimal node for the ENTIRE Stack (keeps sticky placement on redeploy if still eligible)
+		if hasExisting && (targetNode == "" || targetNode == "auto") {
+			selectedNode = stickyNodeForStack(&existingStack, allStackConstraints)
+		}
+		if selectedNode == nil {
+			var err error
+			selectedNode, err = SelectOptimalNodeForStack(allStackConstraints, targetNode)
+			if err != nil {
+				// For Hybrid stacks with auto placement, gracefully fall back to per-service multi-host scheduling
+				// so Docker services land on Docker nodes and Unikernel services land on Unikernel nodes.
+				if stackRuntime == db.RuntimeHybrid && (targetNode == "" || targetNode == "auto") {
+					multiHost = true
+					stackNodeID = MultiHostNodeID
+					slog.Info("hybrid stack split across specialized nodes (no single node matched all constraints)", "stack", stackName)
+				} else {
+					return nil, nil, fmt.Errorf("stack scheduling failed: %w", err)
+				}
 			} else {
-				return nil, nil, fmt.Errorf("stack scheduling failed: %w", err)
+				stackNodeID = selectedNode.ID
+				slog.Info("scheduled stack atomically to host", "stack", stackName, "runtime", stackRuntime, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
 			}
 		} else {
 			stackNodeID = selectedNode.ID
-			slog.Info("scheduled stack atomically to host", "stack", stackName, "runtime", stackRuntime, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
+			slog.Info("scheduled stack atomically to sticky host", "stack", stackName, "runtime", stackRuntime, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
 		}
 	}
+
+	// Scheduling succeeded. Stop old containers/unikernels while their rows still exist and
+	// before new services are committed, narrowing the watchdog repair window.
+	var oldTasks []db.Task
+	stoppedTasks := map[string]bool{}
+	if hasExisting {
+		if err := db.DB.Joins("JOIN services ON services.id = tasks.service_id").
+			Where("services.stack_id = ?", existingStack.ID).
+			Find(&oldTasks).Error; err != nil {
+			return nil, nil, fmt.Errorf("failed to load tasks of existing stack %q: %w", stackName, err)
+		}
+		slog.Info("redeploying existing stack, stopping previous workloads", "name", stackName, "old_id", existingStack.ID)
+		for _, task := range oldTasks {
+			_ = stopTaskOnNode(task)
+			stoppedTasks[task.ID] = true
+		}
+	}
+	var lateTasks []db.Task
 
 	// Create Stack record
 	stackID := uuid.New().String()
@@ -1067,7 +1091,14 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 		NodeID:         stackNodeID,
 		Runtime:        stackRuntime,
 	}
-	db.DB.Create(&stack)
+
+	// Services are built first and scheduled only after the transaction commits,
+	// because the schedulers use the global db.DB handle.
+	type pendingService struct {
+		service db.Service
+		srvDef  ComposeService
+	}
+	var pending []pendingService
 
 	// Process Services
 	for srvName, srvDef := range compose.Services {
@@ -1134,7 +1165,66 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			CpuReservation:    cpuRes,
 			MemoryReservation: memRes,
 		}
-		db.DB.Create(&service)
+		pending = append(pending, pendingService{service: service, srvDef: srvDef})
+	}
+
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if hasExisting {
+			// Write first: a read-then-write upgrade in a deferred transaction gets
+			// SQLITE_BUSY without the busy timeout, so take the write lock up front.
+			res := tx.Where("id = ?", existingStack.ID).Delete(&db.Stack{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return fmt.Errorf("stack %q was modified concurrently, retry", stackName)
+			}
+			var oldServices []db.Service
+			if err := tx.Where("stack_id = ?", existingStack.ID).Find(&oldServices).Error; err != nil {
+				return err
+			}
+			// Tasks created after the snapshot (e.g. by the watchdog) are deleted
+			// below too, so remember them to stop their containers/unikernels after commit.
+			for _, s := range oldServices {
+				var current []db.Task
+				if err := tx.Where("service_id = ?", s.ID).Find(&current).Error; err != nil {
+					return err
+				}
+				for _, t := range current {
+					if !stoppedTasks[t.ID] {
+						lateTasks = append(lateTasks, t)
+					}
+				}
+				if err := tx.Where("service_id = ?", s.ID).Delete(&db.Task{}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("stack_id = ?", existingStack.ID).Delete(&db.Service{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(&stack).Error; err != nil {
+			return err
+		}
+		for i := range pending {
+			if err := tx.Create(&pending[i].service).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if hasExisting {
+			return nil, nil, fmt.Errorf("failed to persist stack %q (previous workloads were already stopped; run `gbnt stack start` or redeploy to restore them): %w", stackName, err)
+		}
+		return nil, nil, fmt.Errorf("failed to persist stack %q: %w", stackName, err)
+	}
+
+	for i := range pending {
+		service := &pending[i].service
+		srvDef := pending[i].srvDef
+		replicas := service.DesiredReplicas
+		constraints := service.Constraints
 
 		if multiHost {
 			// Multi-Host placement: evaluate service-specific constraints & spread
@@ -1170,15 +1260,22 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 				}
 			}
 
-			ScheduleServiceWithSpread(&service, serviceTargetNode, serviceSpread)
+			ScheduleServiceWithSpread(service, serviceTargetNode, serviceSpread)
 		} else {
 			// Single-host atomic placement
 			if selectedNode != nil {
-				ScheduleService(&service, selectedNode.ID)
+				ScheduleService(service, selectedNode.ID)
 			} else {
-				ScheduleService(&service, "")
+				ScheduleService(service, "")
 			}
 		}
+	}
+
+	// Stop late tasks only after every new service is scheduled: while the new
+	// services have no tasks the watchdog fills them in, so slow stops here would
+	// widen that window and let it create replicas that this deploy duplicates.
+	for _, task := range lateTasks {
+		_ = stopTaskOnNode(task)
 	}
 
 	// Trigger generation of Prometheus SLO rules
@@ -1191,6 +1288,35 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 	}
 
 	return &stack, conflicts, nil
+}
+
+// stopTaskOnNode is a seam so tests can observe container/unikernel teardown without Docker/Kraft.
+var stopTaskOnNode = StopTaskOnNode
+
+// stickyNodeForStack returns the node an existing stack currently runs on when
+// it is still active/ready and satisfies every placement constraint (including
+// runtime requirements), or nil when the stack should be placed from scratch.
+func stickyNodeForStack(existing *db.Stack, constraints []string) *db.Node {
+	if existing.NodeID == "" || existing.NodeID == MultiHostNodeID {
+		return nil
+	}
+	var n db.Node
+	if err := db.DB.First(&n, "id = ?", existing.NodeID).Error; err != nil {
+		slog.Info("sticky placement skipped: current node lookup failed", "stack", existing.Name, "node_id", existing.NodeID, "error", err)
+		return nil
+	}
+	if n.Status != "active" && n.Status != "ready" {
+		slog.Info("sticky placement skipped: current node not eligible", "stack", existing.Name, "node_id", n.ID, "status", n.Status)
+		return nil
+	}
+	for _, c := range constraints {
+		if matched, isNodeConstraint := matchSingleNodeConstraint(&n, c); isNodeConstraint && !matched {
+			slog.Info("sticky placement skipped: current node violates constraint", "stack", existing.Name, "node_id", n.ID, "constraint", c)
+			return nil
+		}
+	}
+	slog.Info("redeploy keeps stack on its current node", "stack", existing.Name, "node_id", n.ID)
+	return &n
 }
 
 // matchSingleNodeConstraint evaluates whether a candidate cluster node satisfies

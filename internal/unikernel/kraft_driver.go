@@ -2,12 +2,14 @@ package unikernel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -566,6 +568,22 @@ func (k *KraftDriver) InspectJSON(name string) ([]byte, error) {
 		details.Status = liveStatus
 	}
 	return json.MarshalIndent(details, "", "  ")
+}
+
+// LogsFollowCommand returns an exec.Cmd configured to stream live serial console logs
+// for a local unikernel instance (`kraft logs -f`, falling back to `tail -F` on console.log).
+func (k *KraftDriver) LogsFollowCommand(ctx context.Context, name string, tail int) *exec.Cmd {
+	if tail <= 0 {
+		tail = 200
+	}
+	if kraftBin, err := exec.LookPath("kraft"); err == nil {
+		fullArgs := append(kraftBaseArgs(), "logs", "-f", name)
+		cmd := exec.CommandContext(ctx, kraftBin, fullArgs...)
+		cmd.Env = kraftEnv()
+		return cmd
+	}
+	logPath := filepath.Join(instanceDir(name), "console.log")
+	return exec.CommandContext(ctx, "tail", "-n", strconv.Itoa(tail), "-F", logPath)
 }
 
 func (k *KraftDriver) GetLogs(name string, tail int) (string, error) {

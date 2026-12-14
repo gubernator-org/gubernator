@@ -319,3 +319,15 @@ Tanto el Manager ([`internal/db/db.go`](internal/db/db.go)) como los Workers al 
 ### 10.3 Onboarding SSH de Nodos y Scripts de Laboratorio
 - **[`internal/api/node_add.go`](internal/api/node_add.go):** `AddNodeRequest.EnableUnikernel` (default `true`) aprovisiona QEMU + `kraft` + `/var/lib/gubernator/unikernels` vía SSH junto a Docker, monta `/var/lib/gubernator/unikernels`, `/usr/local/bin/kraft` y `--device /dev/kvm` en `gbnt-worker`, y exporta `GBNT_UNIKERNEL_*`.
 - **Scripts Multipass ([`scripts/recreate-cluster-2nodes.sh`](scripts/recreate-cluster-2nodes.sh), `3nodes.sh`, `4nodes.sh`):** soportan `GBNT_INSTALL_UNIKERNEL=1` (por defecto) para provisionar QEMU + `kraft` automáticamente en entornos locales de pruebas.
+
+---
+
+## 11. Estabilidad de Redespacho, Reconciliación y Streaming en Vivo (`v5.1.0` — PRs #1, #2 y #3 de `Luisbh-dev`)
+
+- **Reconciler Multi-Host y Protección de Stacks Detenidos (PR #2):**
+  - `sweepStaleWorkers` solo marca como `dead` tareas activas (`running`, `pending`, `pulling`, `starting`) cuando un Worker pierde latido, respetando stacks pausados o detenidos manualmente.
+  - `reconcileStackInternal` mantiene la distribución de stacks `multi-host` (`MultiHostNodeID`) usando `ScheduleSingleReplicaWithSpread` y serializa ciclos mediante `reconcileMu`.
+- **Redeploy Atómico *Schedule-Before-Teardown* y Sticky Placement (PR #3):**
+  - Tanto `DeployStackWithOptions` (`internal/api/stack.go`) como `deployStackHandler` (`internal/web/server.go`) planifican primero (respetando nodo *sticky*, constraints Unikernel y fallback `hybrid`), y solo tras éxito detienen las instancias anteriores mediante `stopTaskOnNode` / `stopOldTaskContainer` (enrutando Docker y Unikernels `gbnt-uk-*` de forma segura) y ejecutan el swap transaccional en SQLite.
+- **Streaming de Logs en Vivo por WebSocket para Docker y Unikernels (PR #1):**
+  - `GET /api/task/:id/logs/stream` transmite logs en tiempo real tanto de contenedores (`docker logs -f`) como de consolas serie Unikernel (`kraft logs -f` con fallback a `tail -F console.log`), local y por SSH, con `LogViewerDialog` interactivo (`Follow`, `Pause/Resume`, filtro, fallback REST y encabezado **`Serial Logs`** + icono naranja para Unikernels).

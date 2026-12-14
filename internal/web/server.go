@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -31,6 +32,7 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/audit"
@@ -57,7 +59,7 @@ import (
 var flutterFS embed.FS
 
 // Version is the current version of Gubernator, populated by main or VERSION file.
-var Version = "v5.0.2"
+var Version = "v5.1.0"
 
 // GetVersion returns the compiled or dynamic version
 func GetVersion() string {
@@ -73,7 +75,7 @@ func GetVersion() string {
 			}
 		}
 	}
-	return "v5.0.2"
+	return "v5.1.0"
 }
 
 // envSlice handles both sequence/list (e.g. ["FOO=bar"]) and map (e.g. FOO: bar) formats for environment variables in YAML.
@@ -599,6 +601,7 @@ func StartDashboard() {
 		api.GET("/runtime/capabilities", runtimeCapabilitiesHandler)
 		api.GET("/stack/:id/compose", getStackComposeHandler)
 		api.GET("/task/:id/logs", taskLogsHandler)
+		api.GET("/task/:id/logs/stream", taskLogsStreamHandler)
 		api.GET("/task/:id/inspect", taskInspectHandler)
 		api.GET("/settings", getSettingsHandler)
 		api.GET("/node/:id", nodeInspectHandler)
@@ -2274,18 +2277,6 @@ func deployStackHandler(c *gin.Context) {
 		}
 	}
 
-	// Clean up existing stack with the same name if redeploying
-	var existing db.Stack
-	if err := db.DB.First(&existing, "name = ?", stackName).Error; err == nil {
-		var oldServices []db.Service
-		db.DB.Where("stack_id = ?", existing.ID).Find(&oldServices)
-		for _, s := range oldServices {
-			db.DB.Where("service_id = ?", s.ID).Delete(&db.Task{})
-		}
-		db.DB.Where("stack_id = ?", existing.ID).Delete(&db.Service{})
-		db.DB.Where("id = ?", existing.ID).Delete(&db.Stack{})
-	}
-
 	stackRuntime, svcRuntimes, svcUKConfigs := resolveWebComposeServices(&compose, req.Runtime)
 
 	var allStackConstraints []string
@@ -2299,16 +2290,58 @@ func deployStackHandler(c *gin.Context) {
 		}
 	}
 
-	selectedNode, err := webSelectOptimalNodeForStack(allStackConstraints, req.TargetNode)
-	if err != nil {
-		if stackRuntime == db.RuntimeHybrid && (req.TargetNode == "" || req.TargetNode == "auto") {
-			// Split hybrid stack across specialized nodes if no single node matches both
-			selectedNode = &db.Node{ID: ""}
+	var existing db.Stack
+	hasExisting := false
+	if err := db.DB.First(&existing, "name = ?", stackName).Error; err == nil {
+		hasExisting = true
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to look up existing stack: %v", err)})
+		return
+	}
+
+	// Keep a redeployed stack on its current node while it is still eligible.
+	var selectedNode *db.Node
+	var err error
+	if hasExisting && (req.TargetNode == "" || req.TargetNode == "auto") &&
+		existing.NodeID != "" && existing.NodeID != "multi-host" {
+		sticky := append(append([]string{}, allStackConstraints...), "node.hostname == "+existing.NodeID)
+		if n, stickyErr := webSelectOptimalNodeForStack(sticky, "auto"); stickyErr == nil {
+			selectedNode = n
+			slog.Info("redeploy keeps stack on its current node", "stack", stackName, "node_id", n.ID)
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
-			return
+			slog.Info("sticky placement skipped", "stack", stackName, "node_id", existing.NodeID, "error", stickyErr)
 		}
 	}
+	if selectedNode == nil {
+		selectedNode, err = webSelectOptimalNodeForStack(allStackConstraints, req.TargetNode)
+		if err != nil {
+			if stackRuntime == db.RuntimeHybrid && (req.TargetNode == "" || req.TargetNode == "auto") {
+				// Split hybrid stack across specialized nodes if no single node matches both
+				selectedNode = &db.Node{ID: ""}
+			} else {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
+				return
+			}
+		}
+	}
+
+	// Scheduling succeeded, so stop previous workloads while their rows still exist
+	// before committing new services so the watchdog cannot repair empty services.
+	var oldTasks []db.Task
+	stoppedTasks := map[string]bool{}
+	if hasExisting {
+		if err := db.DB.Joins("JOIN services ON services.id = tasks.service_id").
+			Where("services.stack_id = ?", existing.ID).
+			Find(&oldTasks).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to load existing tasks: %v", err)})
+			return
+		}
+		for _, task := range oldTasks {
+			stopOldTaskContainer(task)
+			stoppedTasks[task.ID] = true
+		}
+	}
+	var lateTasks []db.Task
 
 	stackNodeID := selectedNode.ID
 	if stackNodeID == "" {
@@ -2323,8 +2356,8 @@ func deployStackHandler(c *gin.Context) {
 		NodeID:         stackNodeID,
 		Runtime:        stackRuntime,
 	}
-	db.DB.Create(&stack)
 
+	var newServices []db.Service
 	for srvName, srvDef := range compose.Services {
 		replicas := srvDef.Deploy.Replicas
 		if replicas == 0 {
@@ -2353,8 +2386,65 @@ func deployStackHandler(c *gin.Context) {
 			Volumes:         srvDef.Volumes,
 			Command:         string(srvDef.Command),
 		}
-		db.DB.Create(&service)
-		webScheduleService(&service, selectedNode.ID)
+		newServices = append(newServices, service)
+	}
+
+	txErr := db.DB.Transaction(func(tx *gorm.DB) error {
+		if hasExisting {
+			res := tx.Where("id = ?", existing.ID).Delete(&db.Stack{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return fmt.Errorf("stack %q was modified concurrently, retry", stackName)
+			}
+			var oldServices []db.Service
+			if err := tx.Where("stack_id = ?", existing.ID).Find(&oldServices).Error; err != nil {
+				return err
+			}
+			for _, s := range oldServices {
+				var current []db.Task
+				if err := tx.Where("service_id = ?", s.ID).Find(&current).Error; err != nil {
+					return err
+				}
+				for _, t := range current {
+					if !stoppedTasks[t.ID] {
+						lateTasks = append(lateTasks, t)
+					}
+				}
+				if err := tx.Where("service_id = ?", s.ID).Delete(&db.Task{}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("stack_id = ?", existing.ID).Delete(&db.Service{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(&stack).Error; err != nil {
+			return err
+		}
+		for i := range newServices {
+			if err := tx.Create(&newServices[i]).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if txErr != nil {
+		msg := fmt.Sprintf("Failed to save stack: %v", txErr)
+		if hasExisting {
+			msg += " (previous workloads were already stopped; start or redeploy the stack to restore them)"
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": msg})
+		return
+	}
+
+	for i := range newServices {
+		webScheduleService(&newServices[i], selectedNode.ID)
+	}
+
+	for _, task := range lateTasks {
+		stopOldTaskContainer(task)
 	}
 
 	_ = slo.SyncSLORulesToPrometheus(db.DB)
@@ -2372,6 +2462,33 @@ func deployStackHandler(c *gin.Context) {
 		resp["compose"] = composeRaw
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// stopOldTaskContainer stops and removes a task's Docker container or Unikernel microVM
+// on the host recorded in the task.
+func stopOldTaskContainer(task db.Task) {
+	isUK := task.Runtime == db.RuntimeUnikernel || unikernel.IsUnikernelInstanceName(task.ContainerName)
+	if isUK {
+		name := task.ContainerName
+		if name == "" {
+			name = unikernel.InstanceName(task.ID)
+		}
+		if node, isRemote := resolveRemoteWorkerNode(task.NodeID); isRemote {
+			_ = exec.Command("ssh", getNodeSSHArgs(node.IP, false, unikernel.RemoteStopCommand(name))...).Run()
+		} else {
+			_ = unikernel.RemoveInstance(name)
+		}
+		return
+	}
+	name := task.ContainerName
+	if name == "" {
+		name = "gbnt-" + task.ID
+	}
+	if task.NodeID != "" {
+		_ = docker.RemoveContainerOnNode(task.NodeID, name)
+	} else {
+		stopContainerByName(name)
+	}
 }
 
 func saveStackHandler(c *gin.Context) {

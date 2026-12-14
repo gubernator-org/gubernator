@@ -16,6 +16,7 @@ import '../../utils/clipboard_service.dart';
 import '../../utils/runtime_capabilities.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/shell_dialog.dart';
+import '../../widgets/log_viewer_dialog.dart';
 import '../../widgets/common_widgets.dart';
 
 part 'legions/legions_actions_dialogs_part.dart';

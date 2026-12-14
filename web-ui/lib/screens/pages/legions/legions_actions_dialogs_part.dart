@@ -48,32 +48,18 @@ extension _LegionsActionsDialogsExt on _LegionsPageState {
     }
   }
 
-  Future<void> _viewTaskLogs(String id) async {
-    try {
-      final logs = await ApiService.taskLogs(id);
-      if (!mounted) return;
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Container Logs'),
-          content: Container(
-            width: double.maxFinite,
-            height: 400,
-            color: Colors.black,
-            padding: const EdgeInsets.all(8.0),
-            child: SingleChildScrollView(
-              child: Text(
-                logs.isEmpty ? 'No logs available.' : logs,
-                style: const TextStyle(fontFamily: 'Courier New', color: Colors.white, fontSize: 12),
-              ),
-            ),
-          ),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
-        ),
-      );
-    } catch (e) {
-      _showSnackBar(e.toString(), isError: true);
-    }
+  void _viewTaskLogs(String id, String containerName, {bool isUnikernel = false}) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => LogViewerDialog(
+        taskId: id,
+        containerName: containerName,
+        isUnikernel: isUnikernel,
+        loadSnapshot: ApiService.taskLogs,
+        copyText: ClipboardService.copy,
+      ),
+    );
   }
 
   Future<void> _viewTaskInspect(String id) async {
@@ -172,7 +158,7 @@ extension _LegionsActionsDialogsExt on _LegionsPageState {
         switch (value) {
           case 'autoscale': _showTaskAutoscaleDialog(t); break;
           case 'shell': _viewTaskShell(t.id, t.containerName); break;
-          case 'logs': _viewTaskLogs(t.id); break;
+          case 'logs': _viewTaskLogs(t.id, t.containerName, isUnikernel: caps.isUnikernel); break;
           case 'inspect': _viewTaskInspect(t.id); break;
           case 'pause': _taskAction(t.id, 'pause'); break;
           case 'unpause': _taskAction(t.id, 'unpause'); break;
