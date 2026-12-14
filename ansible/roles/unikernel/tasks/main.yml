@@ -57,7 +57,7 @@
 - name: Report KVM hardware acceleration status
   ansible.builtin.debug:
     msg: >-
-      KVM acceleration {{ 'ENABLED (/dev/kvm present)' if kvm_device.stat.exists else 'NOT available — Unikernel engine will fall back to QEMU TCG (--no-kvm)' }}
+      KVM acceleration {{ 'ENABLED (/dev/kvm present)' if kvm_device.stat.exists else 'NOT available — Unikernel engine will fall back to QEMU TCG (--disable-acceleration)' }}
 
 - name: Ensure docker_users belong to kvm group when /dev/kvm exists
   ansible.builtin.user:
@@ -70,7 +70,7 @@
 
 - name: Install Unikraft (kraft) CLI binary for Unikernel orchestration
   ansible.builtin.shell: |
-    curl -sSfL https://get.kraftkit.sh | sh
+    curl -sSfL https://get.kraftkit.sh | HAS_TTY=n ASK_SUDO=n sh -s -- -y
   args:
     creates: /usr/local/bin/kraft
   when: (unikernel_driver | default('kraft')) == 'kraft'
@@ -91,6 +91,10 @@
     - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}"
     - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/images"
     - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/instances"
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/runtime"
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/config"
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/manifests"
+    - "{{ unikernel_state_dir | default('/var/lib/gubernator/unikernels') }}/sources"
 
 - name: Deploy Gubernator Unikernel network bridge systemd unit
   ansible.builtin.template:

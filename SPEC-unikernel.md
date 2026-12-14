@@ -127,8 +127,8 @@ Implementado en [`internal/unikernel/compose.go`](internal/unikernel/compose.go)
 | `gbnt.unikernel.arch` | `x86_64` \| `arm64` | Host arch | Arquitectura objetivo de la MicroVM. |
 | `gbnt.unikernel.vcpus` | `1`, `2`, `4` | `1` (o `cpus`) | Número de vCPUs asignadas a la MicroVM. |
 | `gbnt.unikernel.memory` / `mem` | `128M`, `256M`, `1G` | `256M` (o `mem_limit`) | Memoria RAM exclusiva asignada a la MicroVM. |
-| `gbnt.unikernel.kvm` | `auto` \| `true` \| `false` | `auto` | `auto` usa KVM si `/dev/kvm` es accesible y hace fallback a QEMU TCG (`--no-kvm`); `true` exige un nodo con `gbnt.node.unikernel.kvm=true`. |
-| `gbnt.unikernel.rootfs` | `initrd` \| `9pfs` \| `virtiofs` \| `erofs` | `initrd` | Tipo de sistema de archivos raíz de la MicroVM. |
+| `gbnt.unikernel.kvm` | `auto` \| `true` \| `false` | `auto` | `auto` usa KVM si `/dev/kvm` es accesible en arquitectura nativa y hace fallback a QEMU TCG (`--disable-acceleration`); `true` exige un nodo con `gbnt.node.unikernel.kvm=true`. |
+| `gbnt.unikernel.rootfs` | `cpio` \| `erofs` \| `initrd` | `cpio` | Tipo de sistema de archivos raíz (`--rootfs-type` en KraftKit `0.13+` acepta `cpio` y `erofs`; `initrd` usa el valor por defecto del paquete OCI). |
 | `gbnt.unikernel.net` / `network` | `bridge` \| `tap` \| `user` | `bridge` | Modo de red conectado al puente `gbnt-uk0`. |
 | `gbnt.unikernel.kernel` | `/ruta/kernel` | — | Kernel Unikernel explícito (opcional). |
 | `gbnt.unikernel.initrd` | `/ruta/initrd.cpio` | — | Imagen initrd explícita (opcional). |
@@ -195,15 +195,18 @@ services:
   - Contenedores Docker: `gbnt-<taskID>`
   - Instancias Unikernel: `gbnt-uk-<taskID>`
   Esta separación por prefijo garantiza que la reconciliación y la limpieza de huérfanos (`PruneOrphanContainers` vs `PruneOrphanInstances`) jamás colisionen entre sí.
-- **Estado local y consola serie:**
-  - Directorio configurable vía `GBNT_UNIKERNEL_DIR` (por defecto `/var/lib/gubernator/unikernels/<instanceName>/`, con fallback a `~/.gbnt/unikernels/`).
-  - Cada instancia persiste `meta.json` (metadatos VMM, plataforma, arquitectura, vCPUs, RAM, KVM, capacidades) y `console.log` (salida de consola serie capturada).
-- **Aceleración KVM vs QEMU TCG (`--no-kvm`):**
-  - En nodos *bare-metal* o VMs con virtualización anidada (`/dev/kvm` accesible R/W), `KraftDriver` arranca con KVM habilitado.
-  - En nodos sin `/dev/kvm` (p. ej. algunas instancias cloud o VMs Multipass sin nested virt), si `gbnt.unikernel.kvm` es `auto` (por defecto), `KraftDriver` añade `--no-kvm` automáticamente para arrancar mediante QEMU TCG.
-- **Ejecución en Workers remotos:**
-  - **Proactiva por SSH (`internal/api/executor.go`):** `executeRemoteWorkerUnikernelTask` utiliza los generadores seguros en [`internal/unikernel/remote.go`](internal/unikernel/remote.go) (`RemoteStartCommand`, `RemoteStopCommand`, `RemoteActionCommand`, `RemoteLogsCommand`, `RemoteInspectCommand`).
-  - **Pull-based por Agente (`internal/cli/legion.go`):** `/v1/node/tasks/:node_id` incluye `runtime` y `unikernel_config` en `TaskWithImage`, permitiendo que el demonio `gbnt legion join` gestione tanto Docker como Unikernels localmente y limpie huérfanos de forma independiente.
+- **Estado local, rutas KraftKit unificadas y consola serie:**
+  - Directorio configurable vía `GBNT_UNIKERNEL_DIR` (por defecto `/var/lib/gubernator/unikernels/`, con fallback a `~/.gbnt/unikernels/`).
+  - Cada instancia guarda en `/var/lib/gubernator/unikernels/<instanceName>/` su `meta.json` (metadatos VMM, plataforma, arquitectura, RAM, KVM, capacidades) y `console.log` (salida de consola serie capturada).
+  - Todos los comandos `kraft` comparten explícitamente `--runtime-dir`, `--config-dir`, `--manifests-dir` y `--sources-dir` bajo `/var/lib/gubernator/unikernels/` con `KRAFTKIT_NO_WARN_SUDO=1` y `--no-prompt --log-type basic` para evitar conflictos de permisos y parseo JSON limpio.
+- **Compatibilidad KraftKit `0.13.1`, KVM vs QEMU TCG (`--disable-acceleration`) y fallback cruzado `arm64 → x86_64`:**
+  - En nodos *bare-metal* o VMs con virtualización anidada (`/dev/kvm` accesible R/W) y arquitectura coincidente, `KraftDriver` arranca con KVM habilitado.
+  - En nodos sin `/dev/kvm` o cuando se ejecuta emulación cruzada (`x86_64` sobre host `arm64`), `KraftDriver` añade **`--disable-acceleration`** (`-W`) automáticamente para arrancar mediante QEMU TCG (`qemu-system-x86_64` / `qemu-system-aarch64`).
+  - `PullImage` y `resolveLocalPackageArch` intentan descargar `--plat qemu --arch <hostArch>` y, si una imagen OCI Unikraft (como `unikraft.org/nginx:1.25`) solo existe publicada en `x86_64`, realizan fallback automático a `x86_64` con TCG emulado.
+  - Tanto `StartInstance` como `RemoteStartCommand` verifican `kraft ps -a -o json` tras el arranque; si el Unikernel termina inmediatamente (`exited`/`dead`), devuelven el extracto real de `console.log` en el error de la tarea.
+- **Coordinación Worker / Manager / Watchdog y ejecución por SSH (`internal/api/executor.go`, `internal/cli/legion.go`, `internal/api/watchdog.go`):**
+  - **Proactiva por SSH:** `executeRemoteWorkerUnikernelTask` utiliza los generadores seguros en [`internal/unikernel/remote.go`](internal/unikernel/remote.go) (`RemoteStartCommand`, `RemoteStopCommand`, `RemoteActionCommand`, `RemoteLogsCommand`, `RemoteInspectCommand`).
+  - **Sin colisiones de estado:** el bucle del agente worker solo arranca tareas Unikernel en estado `pending` (evitando competir mientras Manager ejecuta el pull/arranque por SSH), y el Watchdog solo inspecciona instancias que ya están en estado `running`.
 
 ---
 
@@ -286,7 +289,7 @@ Tanto el Manager ([`internal/db/db.go`](internal/db/db.go)) como los Workers al 
 
 ### 9.2 Pestaña Dedicada `Unikernel`, Marcado `SOLO UNIKERNEL` y `SOLO DOCKER`
 - **Nueva pestaña naranja `Unikernel` en Copilot** (7.ª pestaña):
-  - Catálogo de 12 tarjetas preconfiguradas etiquetadas explícitamente con pill **`SOLO UNIKERNEL`** (Hypervisor `qemu` / `fc`, KVM `auto`/`true`/`--no-kvm`, RootFS `initrd`/`erofs`, vCPUs `1`/`2`/`4`, RAM `64M`/`256M`/`512M`, `runtime: unikernel` e Inyección por etiquetas `gbnt.runtime=unikernel`, más affinity `gbnt.node.runtime.unikernel == true` y `gbnt.node.unikernel.kvm == true`).
+  - Catálogo de 12 tarjetas preconfiguradas etiquetadas explícitamente con pill **`SOLO UNIKERNEL`** (Hypervisor `qemu` / `fc`, KVM `auto`/`true`/`--disable-acceleration`, RootFS `cpio`/`erofs`, vCPUs `1`/`2`/`4`, RAM `64M`/`256M`/`512M`, `runtime: unikernel` e Inyección por etiquetas `gbnt.runtime=unikernel`, más affinity `gbnt.node.runtime.unikernel == true` y `gbnt.node.unikernel.kvm == true`).
 - **Marcado `SOLO DOCKER` en incompatibilidades** (pestaña `Cluster & Scale`):
   - **Autoscale GPU (`nvidia-smi` / CUDA)** y nodo hardware **`GPU Nodes (NVIDIA CUDA)`** quedan marcados visiblemente con **`SOLO DOCKER`**, diferenciándolos de capacidades universales o exclusivas de Unikernel.
 - **Blocks Navigator & Autocompletado YAML** ([`compose_blocks_navigator_part.dart`](web-ui/lib/screens/pages/compose_studio/compose_blocks_navigator_part.dart), [`compose_autocomplete.dart`](web-ui/lib/widgets/compose_autocomplete.dart)):
@@ -303,10 +306,10 @@ Tanto el Manager ([`internal/db/db.go`](internal/db/db.go)) como los Workers al 
 
 ### 10.1 Rol de Ansible `unikernel` (`ansible/roles/unikernel/` y `ansible-playbooks/roles/unikernel/`)
 - **Multi-Distribución:**
-  - Debian / Ubuntu (`unikernel_debian.yml`): instala `qemu-system-x86` (o `qemu-system-arm` en `aarch64`/`arm64`), `qemu-utils`, `iproute2`, `bridge-utils`, `curl`, `tar`.
+  - Debian / Ubuntu (`unikernel_debian.yml`): instala `qemu-system-x86` y `qemu-system-arm` (en `aarch64`/`arm64`, habilitando soporte dual nativo + emulación cruzada `x86_64`), `qemu-utils`, `iproute2`, `bridge-utils`, `curl`, `tar`.
   - RedHat / Rocky / AlmaLinux / Fedora (`unikernel_redhat.yml`): instala `qemu-kvm`, `qemu-img`, `iproute`, `curl`, `tar`.
-- **Módulos de Kernel y KVM:** persiste e intenta cargar `kvm`, `tun`, `vhost_net` (+ `kvm_intel`/`kvm_amd` en x86_64) en `/etc/modules-load.d/gubernator-unikernel.conf`, añade los `docker_users` al grupo `kvm` si existe `/dev/kvm`, o informa fallback automático a QEMU TCG (`--no-kvm`).
-- **CLI Unikraft (`kraft`) y Puente `gbnt-uk0`:** instala `/usr/local/bin/kraft` (`https://get.kraftkit.sh`), crea `/var/lib/gubernator/unikernels/{images,instances}`, despliega `gbnt-unikernel-net.service` (`gbnt-uk0` `10.200.0.1/24` + `net.ipv4.ip_forward=1`) y abre el interfaz en UFW / Firewalld.
+- **Módulos de Kernel y KVM:** persiste e intenta cargar `kvm`, `tun`, `vhost_net` (+ `kvm_intel`/`kvm_amd` en x86_64) en `/etc/modules-load.d/gubernator-unikernel.conf`, añade los `docker_users` al grupo `kvm` si existe `/dev/kvm`, o informa fallback automático a QEMU TCG (`--disable-acceleration`).
+- **CLI Unikraft (`kraft`) y Puente `gbnt-uk0`:** instala `/usr/local/bin/kraft` de forma no interactiva (`HAS_TTY=n ASK_SUDO=n sh -s -- -y` desde `https://get.kraftkit.sh`), crea `/var/lib/gubernator/unikernels/{images,instances,runtime,config,manifests,sources}`, despliega `gbnt-unikernel-net.service` (`gbnt-uk0` `10.200.0.1/24` + `net.ipv4.ip_forward=1`) y abre el interfaz en UFW / Firewalld.
 - **Playbook maestro (`ansible/site.yml`) y systemd:** añade el play `2b. Unikernel Engine Installation` con tag `[unikernel]` y exporta `GBNT_UNIKERNEL_ENABLED`, `GBNT_UNIKERNEL_DRIVER`, `GBNT_UNIKERNEL_BRIDGE` y `GBNT_UNIKERNEL_DIR` en `gbnt-manager.service.j2` y `gbnt-worker.service.j2`.
 
 ### 10.2 Módulos Multi-Cloud Terraform (`terraform/{aws,digitalocean,gcp,hetzner,proxmox}`)

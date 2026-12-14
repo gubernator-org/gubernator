@@ -18,11 +18,11 @@ This guide demonstrates how to deploy both **pure Unikernel stacks** (Unikraft m
 
 | File | Stack Runtime | Compose Syntax | Services |
 | :--- | :--- | :--- | :--- |
-| `01-unikernel-nginx-edge.yml` | `unikernel` | Standard `runtime: unikernel` | `edge` (`unikraft.org/nginx:1.25`, Caddy `edge-uk.gbnt.local`) |
+| `01-unikernel-nginx-edge.yml` | `unikernel` | Standard `runtime: unikernel` | `edge` (`unikraft.org/nginx:1.15`, dual-arch ARM64/x86_64, Caddy `edge-uk.gbnt.local`) |
 | `02-unikernel-redis-cache.yml` | `unikernel` | Root `x-gbnt-runtime: unikernel` | `cache` (`unikraft.org/redis:7.0`, 2 vCPUs / 256M RAM) |
-| `03-unikernel-labels-helloworld.yml` | `unikernel` | *Labels-First* (`gbnt.runtime=unikernel`) | `helloworld` (`unikraft.org/helloworld:latest`, 64M RAM) |
-| `04-hybrid-gateway-postgres.yml` | `hybrid` | Mixed per-service `runtime:` | `gateway` (Unikernel NGINX) + `database` (Docker Postgres 16) |
-| `05-hybrid-edge-redis-api.yml` | `hybrid` | Mixed + Sloth SLO | `edge-proxy` (Unikernel) + `session-cache` (Unikernel) + `orders-api` (Docker + SLO) |
+| `03-unikernel-labels-helloworld.yml` | `unikernel` | *Labels-First* (`gbnt.runtime=unikernel`) | `helloworld` (`unikraft.org/nginx:1.15` daemon via labels + Caddy `hello-uk.gbnt.local`) |
+| `04-hybrid-gateway-postgres.yml` | `hybrid` | Mixed per-service `runtime:` | `gateway` (Unikernel NGINX `1.15`) + `database` (Docker Postgres 16) |
+| `05-hybrid-edge-redis-api.yml` | `hybrid` | Mixed + Sloth SLO | `edge-proxy` (Unikernel NGINX `1.15`) + `session-cache` (Unikernel Redis) + `orders-api` (Docker + SLO) |
 
 ---
 

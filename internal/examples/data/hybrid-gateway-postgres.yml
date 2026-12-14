@@ -2,8 +2,9 @@ name: hybrid-gateway-postgres
 
 services:
   gateway:
-    image: unikraft.org/nginx:1.25
+    image: unikraft.org/nginx:1.15
     runtime: unikernel
+    command: "/nginx -c /nginx/conf/nginx.conf"
     ports:
       - "8090:80"
     labels:
@@ -11,9 +12,8 @@ services:
       - "gbnt.caddy.port=8090"
       - "gbnt.unikernel.plat=qemu"
       - "gbnt.unikernel.vcpus=1"
-      - "gbnt.unikernel.memory=128M"
+      - "gbnt.unikernel.memory=256M"
       - "gbnt.unikernel.kvm=auto"
-      - "gbnt.unikernel.rootfs=initrd"
     deploy:
       replicas: 1
 

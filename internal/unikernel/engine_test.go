@@ -34,7 +34,7 @@ func TestKraftDriverCapabilitiesAndArgs(t *testing.T) {
 
 	cfg := InstanceConfig{
 		TaskID: "task-1",
-		Image:  "unikraft.org/nginx:1.25",
+		Image:  "unikraft.org/nginx:1.15",
 		Ports:  []string{"8080:80"},
 		Env:    []string{"ENV=prod"},
 		Unikernel: &db.UnikernelConfig{
@@ -43,31 +43,40 @@ func TestKraftDriverCapabilitiesAndArgs(t *testing.T) {
 			VCPUs:       2,
 			Memory:      "512M",
 			KVM:         "auto",
-			RootfsType:  "9pfs",
+			RootfsType:  "erofs",
 			NetworkMode: "bridge",
-			Args:        []string{"-c", "/etc/nginx.conf"},
+			Args:        []string{"/nginx", "-c", "/nginx/conf/nginx.conf"},
 		},
 	}
 
-	// Without KVM -> should add --no-kvm
+	// Without KVM -> should add --disable-acceleration (and never --vcpus or --network bridge:gbnt-uk0)
 	argsNoKVM := d.BuildRunArgs(cfg, "gbnt-uk-task-1", NodeCapabilities{
 		KVMAvailable: false,
 		BridgeName:   "gbnt-uk0",
 	})
 	joinedNoKVM := strings.Join(argsNoKVM, " ")
-	for _, want := range []string{"--name gbnt-uk-task-1", "--plat qemu", "--arch arm64", "--memory 512M", "--vcpus 2", "--no-kvm", "--rootfs-type 9pfs", "--network bridge:gbnt-uk0", "-p 8080:80", "-e ENV=prod", "unikraft.org/nginx:1.25", "-- -c /etc/nginx.conf"} {
+	for _, want := range []string{"--name gbnt-uk-task-1", "--plat qemu", "--arch arm64", "--memory 512M", "--disable-acceleration", "--rootfs-type erofs", "-p 8080:80", "-e ENV=prod", "unikraft.org/nginx:1.15", "-- /nginx -c /nginx/conf/nginx.conf"} {
 		if !strings.Contains(joinedNoKVM, want) {
 			t.Errorf("args without KVM missing %q in %q", want, joinedNoKVM)
 		}
 	}
+	for _, forbidden := range []string{"--no-kvm", "--vcpus", "--network bridge:"} {
+		if strings.Contains(joinedNoKVM, forbidden) {
+			t.Errorf("forbidden legacy Kraft flag %q found in %q", forbidden, joinedNoKVM)
+		}
+	}
 
-	// With KVM -> should NOT add --no-kvm
-	argsKVM := d.BuildRunArgs(cfg, "gbnt-uk-task-1", NodeCapabilities{
+	// With KVM (on same arch) -> should NOT add --disable-acceleration
+	sameArchCfg := cfg
+	ukCopy := *cfg.Unikernel
+	ukCopy.Arch = normalizeKraftArch(db.DetectArch())
+	sameArchCfg.Unikernel = &ukCopy
+	argsKVM := d.BuildRunArgs(sameArchCfg, "gbnt-uk-task-1", NodeCapabilities{
 		KVMAvailable: true,
 		BridgeName:   "gbnt-uk0",
 	})
-	if strings.Contains(strings.Join(argsKVM, " "), "--no-kvm") {
-		t.Errorf("unexpected --no-kvm when KVM is available: %v", argsKVM)
+	if strings.Contains(strings.Join(argsKVM, " "), "--disable-acceleration") {
+		t.Errorf("unexpected --disable-acceleration when KVM is available on host arch: %v", argsKVM)
 	}
 }
 
@@ -137,11 +146,13 @@ func TestRemoteCommands(t *testing.T) {
 		Ports:  []string{"6379:6379"},
 	}
 	startCmd := RemoteStartCommand(cfg, "gbnt-uk-remote-1")
-	if !strings.Contains(startCmd, "kraft pkg pull") || !strings.Contains(startCmd, "kraft 'run'") || !strings.Contains(startCmd, "gbnt-uk-remote-1") {
-		t.Fatalf("unexpected RemoteStartCommand: %s", startCmd)
+	for _, want := range []string{"kraft", "pkg pull", "--runtime-dir", "--disable-acceleration", "gbnt-uk-remote-1"} {
+		if !strings.Contains(startCmd, want) {
+			t.Fatalf("expected %q in RemoteStartCommand: %s", want, startCmd)
+		}
 	}
 	stopCmd := RemoteStopCommand("gbnt-uk-remote-1")
-	if !strings.Contains(stopCmd, "kraft stop") || !strings.Contains(stopCmd, "kraft rm") {
+	if !strings.Contains(stopCmd, "stop 'gbnt-uk-remote-1'") || !strings.Contains(stopCmd, "rm 'gbnt-uk-remote-1'") {
 		t.Fatalf("unexpected RemoteStopCommand: %s", stopCmd)
 	}
 	if !strings.Contains(RemoteLogsCommand("gbnt-uk-remote-1", 50), "tail -n 50") {

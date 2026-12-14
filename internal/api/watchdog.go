@@ -267,8 +267,8 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 					continue
 				}
 
-				// 2. If running on Manager, inspect container/unikernel status
-				if task.NodeID == "node-local-manager" || strings.Contains(task.NodeID, "manager") {
+				// 2. If running on Manager, inspect container/unikernel status (skip while pulling/starting)
+				if task.Status == "running" && (task.NodeID == "node-local-manager" || strings.Contains(task.NodeID, "manager")) {
 					if isUK {
 						status, err := unikernel.InspectStatus(cName)
 						if err != nil || status == "exited" || status == "dead" || status == "stopped" {

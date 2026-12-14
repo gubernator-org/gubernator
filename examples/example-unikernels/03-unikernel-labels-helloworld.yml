@@ -2,15 +2,16 @@ name: unikernel-labels-helloworld
 
 services:
   helloworld:
-    image: unikraft.org/helloworld:latest
+    image: unikraft.org/nginx:1.15
+    command: "/nginx -c /nginx/conf/nginx.conf"
     ports:
-      - "8080:8080"
+      - "8080:80"
     labels:
       - "gbnt.runtime=unikernel"
       - "ingress.host=hello-uk.gbnt.local"
       - "gbnt.caddy.port=8080"
       - "gbnt.unikernel.plat=qemu"
-      - "gbnt.unikernel.memory=64M"
+      - "gbnt.unikernel.memory=256M"
       - "gbnt.unikernel.vcpus=1"
       - "gbnt.unikernel.kvm=auto"
     deploy:

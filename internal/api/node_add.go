@@ -84,11 +84,11 @@ func NodeAddHandler(c *gin.Context) {
 	unikernelEnvFlags := `-e GBNT_UNIKERNEL_ENABLED=false`
 	if enableUnikernel {
 		unikernelSetup = `
-		if ! command -v qemu-system-x86_64 >/dev/null 2>&1 && ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
+		if ! command -v qemu-system-x86_64 >/dev/null 2>&1 || ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
 			if command -v apt-get >/dev/null 2>&1; then
 				ARCH=$(uname -m)
 				if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
-					sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-arm qemu-utils iproute2 || true
+					sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-arm qemu-system-x86 qemu-utils iproute2 || true
 				else
 					sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils iproute2 || true
 				fi
@@ -97,9 +97,9 @@ func NodeAddHandler(c *gin.Context) {
 			fi
 		fi
 		if ! command -v kraft >/dev/null 2>&1; then
-			curl -sSfL https://get.kraftkit.sh | sudo sh || true
+			curl -sSfL https://get.kraftkit.sh | HAS_TTY=n ASK_SUDO=n sudo sh -s -- -y || true
 		fi
-		sudo mkdir -p /var/lib/gubernator/unikernels/images /var/lib/gubernator/unikernels/instances
+		sudo mkdir -p /var/lib/gubernator/unikernels/images /var/lib/gubernator/unikernels/instances /var/lib/gubernator/unikernels/runtime /var/lib/gubernator/unikernels/config /var/lib/gubernator/unikernels/manifests /var/lib/gubernator/unikernels/sources
 		`
 		unikernelEnvFlags = `-e GBNT_UNIKERNEL_ENABLED=true -e GBNT_UNIKERNEL_DRIVER=kraft -e GBNT_UNIKERNEL_DIR=/var/lib/gubernator/unikernels`
 	}

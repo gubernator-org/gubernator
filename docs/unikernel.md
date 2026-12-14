@@ -25,8 +25,9 @@ name: web-hybrid
 
 services:
   proxy:
-    image: unikraft.org/nginx:1.25
+    image: unikraft.org/nginx:1.15
     runtime: unikernel
+    command: "/nginx -c /nginx/conf/nginx.conf"
     ports:
       - "8080:80"
     labels:
@@ -106,9 +107,11 @@ gbnt node ls
 
 ---
 
-## 4. Solución de Problemas (KVM vs QEMU TCG)
+## 4. Solución de Problemas (KVM vs QEMU TCG y Multi-Arquitectura)
 
-- **El servidor no tiene `/dev/kvm`:** Con `gbnt.unikernel.kvm=auto` (valor por defecto), Gubernator añade `--no-kvm` automáticamente al lanzar `kraft run` para usar emulación QEMU TCG sin fallos.
+- **El servidor no tiene `/dev/kvm`:** Con `gbnt.unikernel.kvm=auto` (valor por defecto), Gubernator añade `--disable-acceleration` automáticamente al lanzar `kraft run` para usar emulación QEMU TCG sin fallos.
+- **Imágenes `x86_64`-only en hosts ARM64 (p. ej. `unikraft.org/nginx:1.25`):** Gubernator detecta si la imagen OCI solo existe para `x86_64`, descarga esa variante automáticamente y arranca `qemu-system-x86_64` con `--disable-acceleration`. Asegúrate de tener instalado `qemu-system-x86` además de `qemu-system-arm`.
+- **Directorios unificados de KraftKit:** Gubernator almacena toda la caché, runtime, manifiestos y logs serie bajo `/var/lib/gubernator/unikernels/{runtime,config,manifests,sources,<instance>}` evitando colisiones de permisos `sudo`/usuario.
 - **Exigir aceleración hardware:** Si necesitas rendimiento nativo KVM, añade `- "gbnt.unikernel.kvm=true"`. El planificador solo colocará esa instancia en Centurions con `gbnt.node.unikernel.kvm=true`.
 - **Error `Shell is not supported for unikernel workloads`:** Es el comportamiento esperado por seguridad y arquitectura; utiliza **`Serial Logs`** o **`View Details`** para diagnosticar el Unikernel.
 

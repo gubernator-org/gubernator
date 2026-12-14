@@ -159,9 +159,9 @@ unikernel_state_dir: "/var/lib/gubernator/unikernels"
 
 ### 🟠 Unikernel Engine Provisioning (`roles/unikernel`)
 Running `site.yml` (or `--tags unikernel`) installs the Unikernel engine alongside Docker CE on every Manager & Worker node:
-* Installs QEMU (`qemu-system-x86`/`qemu-system-arm` on Debian/Ubuntu, `qemu-kvm` on RHEL/Fedora), bridge utilities, and the Unikraft `kraft` CLI (`/usr/local/bin/kraft`).
-* Persists and loads KVM/TUN/vhost modules (`/etc/modules-load.d/gubernator-unikernel.conf`), adds `docker_users` to `kvm`, and gracefully falls back to QEMU TCG (`--no-kvm`) in nested/VM environments without `/dev/kvm`.
-* Creates `/var/lib/gubernator/unikernels` and brings up `gbnt-unikernel-net.service` (`gbnt-uk0` bridge `10.200.0.1/24`).
+* Installs QEMU (`qemu-system-x86` + `qemu-system-arm` on Debian/Ubuntu ARM64 for native + cross-arch Unikernels, `qemu-kvm` on RHEL/Fedora), bridge utilities, and the Unikraft `kraft` CLI (`/usr/local/bin/kraft`).
+* Persists and loads KVM/TUN/vhost modules (`/etc/modules-load.d/gubernator-unikernel.conf`), adds `docker_users` to `kvm`, and gracefully falls back to QEMU TCG (`--disable-acceleration`) in nested/VM environments without `/dev/kvm`.
+* Creates `/var/lib/gubernator/unikernels/{images,instances,runtime,config,manifests,sources}` and brings up `gbnt-unikernel-net.service` (`gbnt-uk0` bridge `10.200.0.1/24`).
 * Exports `GBNT_UNIKERNEL_*` variables inside `gbnt-manager.service` and `gbnt-worker.service` so Gubernator advertises `gbnt.node.runtime.unikernel=true` automatically.
 
 ---

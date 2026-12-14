@@ -1588,3 +1588,7 @@ To ensure Gubernator can handle real-world, production-ready deployments, the fo
   * Updated all 5 `terraform/` provider modules (`aws`, `digitalocean`, `gcp`, `hetzner`, `proxmox`) with `enable_unikernel` & `unikernel_driver` (plus GCP `enable_nested_virtualization`).
   * Updated `internal/api/node_add.go` and `scripts/recreate-cluster-{2,3,4}nodes.sh` to provision QEMU/`kraft` and mount Unikernel state directories & `/dev/kvm`.
   * Completed detailed documentation in [`SPEC-unikernel.md`](SPEC-unikernel.md), [`docs/unikernel.md`](docs/unikernel.md), [`docs/ansible.md`](docs/ansible.md), and [`docs/terraform.md`](docs/terraform.md).
+
+* **Patch Releases (`v5.0.1` – `v5.0.2`):**
+  * **`v5.0.1`:** Added `examples/example-unikernels/` (`01`–`05` pure Unikernel & Hybrid YAML blueprints + `README.md` + `docs/example-unikernels.md`), registered `Unikernels & Hybrid` in the built-in POC catalog (`internal/examples/` + `poc_examples_dialog.dart`), and upgraded `RuntimeBadge` & Legions/Overview/Topology cards to render `[Docker] + [Unikernel]` hybrid indicators.
+  * **`v5.0.2`:** Aligned `KraftDriver` and `RemoteStartCommand` with KraftKit `0.13.1` (`--disable-acceleration`, valid `--rootfs-type` `cpio`/`erofs`, shared `/var/lib/gubernator/unikernels/{runtime,config,manifests,sources}`, `KRAFTKIT_NO_WARN_SUDO=1 --no-prompt`, automatic `arm64 -> x86_64` OCI pull + QEMU TCG cross-arch fallback, `qemu-system-x86` + `qemu-system-arm` provisioning, and worker/watchdog race fixes in `internal/cli/legion.go` and `internal/api/watchdog.go`).

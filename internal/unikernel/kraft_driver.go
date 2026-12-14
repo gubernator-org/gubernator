@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +31,74 @@ func (k *KraftDriver) SupportsPause() bool {
 	return false
 }
 
+func kraftEnv() []string {
+	return append(
+		os.Environ(),
+		"KRAFTKIT_NO_WARN_SUDO=1",
+		"KRAFTKIT_NO_CHECK_UPDATES=1",
+		"KRAFTKIT_NO_PROMPT=1",
+		"KRAFTKIT_COLLECT_ANONYMOUS_TELEMETRY=false",
+	)
+}
+
+func kraftDirs() (runtimeDir, configDir, manifestsDir, sourcesDir string) {
+	base := StateDir()
+	runtimeDir = filepath.Join(base, "runtime")
+	configDir = filepath.Join(base, "config")
+	manifestsDir = filepath.Join(base, "manifests")
+	sourcesDir = filepath.Join(base, "sources")
+	for _, d := range []string{runtimeDir, configDir, manifestsDir, sourcesDir} {
+		_ = os.MkdirAll(d, 0755)
+	}
+	return runtimeDir, configDir, manifestsDir, sourcesDir
+}
+
+func kraftBaseArgs() []string {
+	runtimeDir, configDir, manifestsDir, sourcesDir := kraftDirs()
+	return []string{
+		"--no-warn-sudo",
+		"--no-check-updates",
+		"--no-prompt",
+		"--log-type", "basic",
+		"--runtime-dir", runtimeDir,
+		"--config-dir", configDir,
+		"--manifests-dir", manifestsDir,
+		"--sources-dir", sourcesDir,
+	}
+}
+
+func kraftCmd(kraftBin string, args ...string) *exec.Cmd {
+	fullArgs := append(kraftBaseArgs(), args...)
+	cmd := exec.Command(kraftBin, fullArgs...)
+	cmd.Env = kraftEnv()
+	return cmd
+}
+
+func normalizeKraftArch(arch string) string {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "amd64", "x86_64", "x64":
+		return "x86_64"
+	case "arm64", "aarch64":
+		return "arm64"
+	case "":
+		return normalizeKraftArch(db.DetectArch())
+	default:
+		return strings.ToLower(strings.TrimSpace(arch))
+	}
+}
+
+func extractJSONArray(raw []byte) []byte {
+	idx := bytes.IndexByte(raw, '[')
+	if idx < 0 {
+		return nil
+	}
+	end := bytes.LastIndexByte(raw, ']')
+	if end < idx {
+		return nil
+	}
+	return raw[idx : end+1]
+}
+
 func (k *KraftDriver) PullImage(image string) error {
 	if strings.TrimSpace(image) == "" {
 		return fmt.Errorf("empty unikernel image")
@@ -40,25 +107,103 @@ func (k *KraftDriver) PullImage(image string) error {
 	if err != nil {
 		return fmt.Errorf("kraft CLI not found on host; install Unikraft KraftKit or run Ansible unikernel role: %w", err)
 	}
-	cmd := exec.Command(kraftBin, "pkg", "pull", image)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("kraft pkg pull %s failed: %s (%w)", image, strings.TrimSpace(out.String()), err)
+
+	hostArch := normalizeKraftArch(db.DetectArch())
+	attempts := [][]string{
+		{"pkg", "pull", "--plat", "qemu", "--arch", hostArch, image},
 	}
-	return nil
+	if hostArch != "x86_64" {
+		attempts = append(attempts, []string{"pkg", "pull", "--plat", "qemu", "--arch", "x86_64", image})
+	}
+	attempts = append(attempts, []string{"pkg", "pull", image})
+
+	var lastOut string
+	var lastErr error
+	for _, args := range attempts {
+		cmd := kraftCmd(kraftBin, args...)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		if runErr := cmd.Run(); runErr == nil {
+			return nil
+		} else {
+			lastErr = runErr
+			lastOut = strings.TrimSpace(out.String())
+		}
+	}
+
+	return fmt.Errorf("kraft pkg pull %s failed: %s (%w)", image, lastOut, lastErr)
+}
+
+func splitImageNameTag(image string) (string, string) {
+	img := strings.TrimSpace(image)
+	img = strings.TrimPrefix(img, "oci://")
+	lastSlash := strings.LastIndex(img, "/")
+	lastColon := strings.LastIndex(img, ":")
+	if lastColon > lastSlash && lastColon > 0 {
+		return img[:lastColon], img[lastColon+1:]
+	}
+	return img, "latest"
+}
+
+func resolveLocalPackageArch(kraftBin, image, preferredArch string) string {
+	pref := normalizeKraftArch(preferredArch)
+	out, err := kraftCmd(kraftBin, "pkg", "ls", "-o", "json").Output()
+	if err != nil || len(out) == 0 {
+		return pref
+	}
+	jsonBytes := extractJSONArray(out)
+	if len(jsonBytes) == 0 {
+		return pref
+	}
+	var entries []map[string]interface{}
+	if err := json.Unmarshal(jsonBytes, &entries); err != nil {
+		return pref
+	}
+
+	wantName, wantVer := splitImageNameTag(image)
+	var arches []string
+	for _, entry := range entries {
+		name, _ := entry["name"].(string)
+		ver, _ := entry["version"].(string)
+		plat, _ := entry["plat"].(string)
+		if !strings.EqualFold(name, wantName) {
+			continue
+		}
+		if ver != "" && wantVer != "" && ver != wantVer {
+			continue
+		}
+		parts := strings.Split(plat, "/")
+		if len(parts) == 2 {
+			arches = append(arches, normalizeKraftArch(parts[1]))
+		}
+	}
+
+	if len(arches) == 0 {
+		return pref
+	}
+	for _, a := range arches {
+		if a == pref {
+			return pref
+		}
+	}
+	for _, a := range arches {
+		if a == "x86_64" {
+			return "x86_64"
+		}
+	}
+	return arches[0]
 }
 
 // BuildRunArgs builds the `kraft run` CLI argument slice from InstanceConfig.
 func (k *KraftDriver) BuildRunArgs(cfg InstanceConfig, instanceName string, caps NodeCapabilities) []string {
 	plat := "qemu"
-	arch := db.DetectArch()
+	hostKraftArch := normalizeKraftArch(db.DetectArch())
+	arch := hostKraftArch
 	mem := "256M"
-	vcpus := 1
 	kvmMode := "auto"
 	netMode := "bridge"
-	rootfsType := "initrd"
+	rootfsType := ""
 
 	if cfg.Unikernel != nil {
 		if cfg.Unikernel.Platform != "" {
@@ -70,9 +215,6 @@ func (k *KraftDriver) BuildRunArgs(cfg InstanceConfig, instanceName string, caps
 		if cfg.Unikernel.Memory != "" {
 			mem = cfg.Unikernel.Memory
 		}
-		if cfg.Unikernel.VCPUs > 0 {
-			vcpus = cfg.Unikernel.VCPUs
-		}
 		if cfg.Unikernel.KVM != "" {
 			kvmMode = cfg.Unikernel.KVM
 		}
@@ -80,28 +222,16 @@ func (k *KraftDriver) BuildRunArgs(cfg InstanceConfig, instanceName string, caps
 			netMode = cfg.Unikernel.NetworkMode
 		}
 		if cfg.Unikernel.RootfsType != "" {
-			rootfsType = cfg.Unikernel.RootfsType
+			rootfsType = strings.ToLower(strings.TrimSpace(cfg.Unikernel.RootfsType))
 		}
 	}
 	if cfg.MemoryLimit != "" && (cfg.Unikernel == nil || cfg.Unikernel.Memory == "") {
 		mem = cfg.MemoryLimit
 	}
-	if cfg.CpuLimit != "" && (cfg.Unikernel == nil || cfg.Unikernel.VCPUs == 0) {
-		if f, err := strconv.ParseFloat(strings.TrimSpace(cfg.CpuLimit), 64); err == nil && f >= 1.0 {
-			vcpus = int(f + 0.5)
-		}
-	}
 
-	// Normalize kraft arch naming
-	kraftArch := arch
-	switch strings.ToLower(arch) {
-	case "amd64":
-		kraftArch = "x86_64"
-	case "aarch64":
-		kraftArch = "arm64"
-	}
+	kraftArch := normalizeKraftArch(arch)
 
-	// Normalize kraft platform + KVM/TCG fallback
+	// Normalize kraft platform + acceleration fallback
 	kraftPlat := plat
 	if strings.EqualFold(plat, "fc") {
 		kraftPlat = "fc"
@@ -116,31 +246,26 @@ func (k *KraftDriver) BuildRunArgs(cfg InstanceConfig, instanceName string, caps
 		"--plat", kraftPlat,
 		"--arch", kraftArch,
 		"--memory", mem,
-		"--vcpus", strconv.Itoa(vcpus),
 	}
 
-	// Disable KVM explicitly if requested or if /dev/kvm is absent on QEMU
-	if kraftPlat == "qemu" && (kvmMode == "false" || (kvmMode == "auto" && !caps.KVMAvailable)) {
-		args = append(args, "--no-kvm")
+	// Disable KVM acceleration when unavailable, requested false, or emulating cross-arch
+	if kraftPlat == "qemu" && (kvmMode == "false" || (kvmMode == "auto" && !caps.KVMAvailable) || kraftArch != hostKraftArch) {
+		args = append(args, "--disable-acceleration")
 	}
 
-	if rootfsType != "" && rootfsType != "initrd" {
+	// Only pass --rootfs-type for formats explicitly supported by KraftKit (cpio, erofs)
+	if rootfsType == "cpio" || rootfsType == "erofs" {
 		args = append(args, "--rootfs-type", rootfsType)
 	}
 
-	if cfg.Unikernel != nil && cfg.Unikernel.Kernel != "" {
-		args = append(args, "--kernel", cfg.Unikernel.Kernel)
-	}
 	if cfg.Unikernel != nil && cfg.Unikernel.Initrd != "" {
-		args = append(args, "--initrd", cfg.Unikernel.Initrd)
+		args = append(args, "--rootfs", cfg.Unikernel.Initrd)
 	}
 
-	if netMode != "" && netMode != "none" && caps.BridgeName != "" {
-		if netMode == "bridge" {
-			args = append(args, "--network", fmt.Sprintf("bridge:%s", caps.BridgeName))
-		} else {
-			args = append(args, "--network", netMode)
-		}
+	// Attach custom KraftKit network only when explicitly non-bridge/non-none;
+	// QEMU user-mode networking publishes -p host:guest automatically on 0.0.0.0.
+	if netMode != "" && netMode != "none" && netMode != "bridge" {
+		args = append(args, "--network", netMode)
 	}
 
 	for _, p := range cfg.Ports {
@@ -155,7 +280,7 @@ func (k *KraftDriver) BuildRunArgs(cfg InstanceConfig, instanceName string, caps
 	}
 
 	if cfg.Unikernel != nil && cfg.Unikernel.Kernel != "" {
-		// Explicit kernel path provided
+		args = append(args, cfg.Unikernel.Kernel)
 	} else {
 		args = append(args, cfg.Image)
 	}
@@ -180,15 +305,37 @@ func (k *KraftDriver) StartInstance(cfg InstanceConfig) (string, string, error) 
 		return "", "", fmt.Errorf("kraft CLI not found on host; install Unikraft KraftKit to run unikernels: %w", err)
 	}
 
-	// Best-effort remove any stale instance with the same name
-	_ = exec.Command(kraftBin, "rm", instanceName).Run()
+	// Ensure image is pulled locally before inspecting available architectures
+	if cfg.Unikernel == nil || cfg.Unikernel.Kernel == "" {
+		if cfg.Image != "" {
+			_ = k.PullImage(cfg.Image)
+		}
+	}
+
+	resolvedCfg := cfg
+	if resolvedCfg.Unikernel == nil {
+		resolvedCfg.Unikernel = &db.UnikernelConfig{}
+	} else {
+		ukCopy := *resolvedCfg.Unikernel
+		resolvedCfg.Unikernel = &ukCopy
+	}
+	hostKraftArch := normalizeKraftArch(db.DetectArch())
+	if resolvedCfg.Unikernel.Arch == "" && resolvedCfg.Image != "" {
+		resolvedCfg.Unikernel.Arch = resolveLocalPackageArch(kraftBin, resolvedCfg.Image, hostKraftArch)
+	} else if resolvedCfg.Unikernel.Arch != "" {
+		resolvedCfg.Unikernel.Arch = normalizeKraftArch(resolvedCfg.Unikernel.Arch)
+	}
+
+	// Best-effort stop/remove any stale instance with the same name
+	_ = kraftCmd(kraftBin, "stop", instanceName).Run()
+	_ = kraftCmd(kraftBin, "rm", instanceName).Run()
 
 	dir := instanceDir(instanceName)
 	_ = os.MkdirAll(dir, 0755)
 	logPath := filepath.Join(dir, "console.log")
 
-	args := k.BuildRunArgs(cfg, instanceName, caps)
-	cmd := exec.Command(kraftBin, args...)
+	args := k.BuildRunArgs(resolvedCfg, instanceName, caps)
+	cmd := kraftCmd(kraftBin, args...)
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
@@ -199,11 +346,28 @@ func (k *KraftDriver) StartInstance(cfg InstanceConfig) (string, string, error) 
 		return "", "", fmt.Errorf("kraft run failed: %s (%w)", errOut, err)
 	}
 
-	// Capture initial logs if available
-	if logsOut, lErr := exec.Command(kraftBin, "logs", instanceName).CombinedOutput(); lErr == nil && len(logsOut) > 0 {
+	// Allow microVM serial console and QEMU process brief settle time before checking status & logs
+	time.Sleep(1500 * time.Millisecond)
+
+	var logsText string
+	if logsOut, lErr := kraftCmd(kraftBin, "logs", instanceName).CombinedOutput(); lErr == nil && len(logsOut) > 0 {
+		logsText = strings.TrimSpace(string(logsOut))
 		_ = os.WriteFile(logPath, logsOut, 0644)
 	} else if outBuf.Len() > 0 {
+		logsText = strings.TrimSpace(outBuf.String())
 		_ = os.WriteFile(logPath, outBuf.Bytes(), 0644)
+	}
+
+	liveStatus, _ := k.InspectStatus(instanceName)
+	if liveStatus == "exited" || liveStatus == "dead" || liveStatus == "stopped" {
+		errDetail := logsText
+		if len(errDetail) > 400 {
+			errDetail = errDetail[len(errDetail)-400:]
+		}
+		if errDetail == "" {
+			errDetail = "check console logs"
+		}
+		return "", "", fmt.Errorf("unikernel exited immediately (status=%s): %s", liveStatus, errDetail)
 	}
 
 	ip := k.detectInstanceIP(kraftBin, instanceName)
@@ -212,35 +376,35 @@ func (k *KraftDriver) StartInstance(cfg InstanceConfig) (string, string, error) 
 	}
 
 	plat := "qemu"
-	arch := db.DetectArch()
+	arch := hostKraftArch
 	mem := "256M"
 	vcpus := 1
 	rootfsType := "initrd"
 	netMode := "bridge"
-	if cfg.Unikernel != nil {
-		if cfg.Unikernel.Platform != "" {
-			plat = cfg.Unikernel.Platform
+	if resolvedCfg.Unikernel != nil {
+		if resolvedCfg.Unikernel.Platform != "" {
+			plat = resolvedCfg.Unikernel.Platform
 		}
-		if cfg.Unikernel.Arch != "" {
-			arch = cfg.Unikernel.Arch
+		if resolvedCfg.Unikernel.Arch != "" {
+			arch = resolvedCfg.Unikernel.Arch
 		}
-		if cfg.Unikernel.Memory != "" {
-			mem = cfg.Unikernel.Memory
+		if resolvedCfg.Unikernel.Memory != "" {
+			mem = resolvedCfg.Unikernel.Memory
 		}
-		if cfg.Unikernel.VCPUs > 0 {
-			vcpus = cfg.Unikernel.VCPUs
+		if resolvedCfg.Unikernel.VCPUs > 0 {
+			vcpus = resolvedCfg.Unikernel.VCPUs
 		}
-		if cfg.Unikernel.RootfsType != "" {
-			rootfsType = cfg.Unikernel.RootfsType
+		if resolvedCfg.Unikernel.RootfsType != "" {
+			rootfsType = resolvedCfg.Unikernel.RootfsType
 		}
-		if cfg.Unikernel.NetworkMode != "" {
-			netMode = cfg.Unikernel.NetworkMode
+		if resolvedCfg.Unikernel.NetworkMode != "" {
+			netMode = resolvedCfg.Unikernel.NetworkMode
 		}
 	}
 
 	details := InstanceDetails{
 		Name:        instanceName,
-		TaskID:      cfg.TaskID,
+		TaskID:      resolvedCfg.TaskID,
 		Runtime:     db.RuntimeUnikernel,
 		Driver:      k.Name(),
 		Platform:    plat,
@@ -249,9 +413,9 @@ func (k *KraftDriver) StartInstance(cfg InstanceConfig) (string, string, error) 
 		IPAddress:   ip,
 		VCPUs:       vcpus,
 		Memory:      mem,
-		KVM:         caps.KVMAvailable && (cfg.Unikernel == nil || cfg.Unikernel.KVM != "false"),
-		Image:       cfg.Image,
-		Ports:       cfg.Ports,
+		KVM:         caps.KVMAvailable && arch == hostKraftArch && (resolvedCfg.Unikernel == nil || resolvedCfg.Unikernel.KVM != "false"),
+		Image:       resolvedCfg.Image,
+		Ports:       resolvedCfg.Ports,
 		RootfsType:  rootfsType,
 		NetworkMode: netMode,
 		StartedAt:   time.Now().UTC(),
@@ -264,17 +428,21 @@ func (k *KraftDriver) StartInstance(cfg InstanceConfig) (string, string, error) 
 	}
 	_ = SaveInstanceMeta(details)
 
-	slog.Info("unikernel instance started", "name", instanceName, "ip", ip, "plat", plat, "kvm", details.KVM)
+	slog.Info("unikernel instance started", "name", instanceName, "ip", ip, "plat", plat, "arch", arch, "kvm", details.KVM)
 	return instanceName, ip, nil
 }
 
 func (k *KraftDriver) detectInstanceIP(kraftBin, instanceName string) string {
-	out, err := exec.Command(kraftBin, "ps", "-o", "json").Output()
+	out, err := kraftCmd(kraftBin, "ps", "-a", "-o", "json").Output()
 	if err != nil || len(out) == 0 {
 		return ""
 	}
+	jsonBytes := extractJSONArray(out)
+	if len(jsonBytes) == 0 {
+		return ""
+	}
 	var entries []map[string]interface{}
-	if err := json.Unmarshal(out, &entries); err != nil {
+	if err := json.Unmarshal(jsonBytes, &entries); err != nil {
 		return ""
 	}
 	for _, entry := range entries {
@@ -299,7 +467,7 @@ func (k *KraftDriver) StopInstance(name string) error {
 	if err != nil {
 		return fmt.Errorf("kraft CLI not found: %w", err)
 	}
-	out, err := exec.Command(kraftBin, "stop", name).CombinedOutput()
+	out, err := kraftCmd(kraftBin, "stop", name).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("kraft stop %s failed: %s (%w)", name, strings.TrimSpace(string(out)), err)
 	}
@@ -313,7 +481,7 @@ func (k *KraftDriver) RestartInstance(name string) error {
 	if err != nil {
 		return fmt.Errorf("kraft CLI not found: %w", err)
 	}
-	if out, err := exec.Command(kraftBin, "start", name).CombinedOutput(); err == nil {
+	if out, err := kraftCmd(kraftBin, "start", name).CombinedOutput(); err == nil {
 		if metaErr == nil && meta != nil {
 			meta.Status = "running"
 			meta.StartedAt = time.Now().UTC()
@@ -345,8 +513,8 @@ func (k *KraftDriver) RestartInstance(name string) error {
 
 func (k *KraftDriver) RemoveInstance(name string) error {
 	if kraftBin, err := exec.LookPath("kraft"); err == nil {
-		_ = exec.Command(kraftBin, "stop", name).Run()
-		_ = exec.Command(kraftBin, "rm", name).Run()
+		_ = kraftCmd(kraftBin, "stop", name).Run()
+		_ = kraftCmd(kraftBin, "rm", name).Run()
 	}
 	_ = RemoveInstanceMeta(name)
 	return nil
@@ -354,16 +522,18 @@ func (k *KraftDriver) RemoveInstance(name string) error {
 
 func (k *KraftDriver) InspectStatus(name string) (string, error) {
 	if kraftBin, err := exec.LookPath("kraft"); err == nil {
-		if out, err := exec.Command(kraftBin, "ps", "-o", "json").Output(); err == nil && len(out) > 0 {
-			var entries []map[string]interface{}
-			if json.Unmarshal(out, &entries) == nil {
-				for _, entry := range entries {
-					if n, _ := entry["name"].(string); n == name {
-						if st, _ := entry["state"].(string); st != "" {
-							return strings.ToLower(st), nil
-						}
-						if st, _ := entry["status"].(string); st != "" {
-							return strings.ToLower(st), nil
+		if out, err := kraftCmd(kraftBin, "ps", "-a", "-o", "json").Output(); err == nil && len(out) > 0 {
+			if jsonBytes := extractJSONArray(out); len(jsonBytes) > 0 {
+				var entries []map[string]interface{}
+				if json.Unmarshal(jsonBytes, &entries) == nil {
+					for _, entry := range entries {
+						if n, _ := entry["name"].(string); n == name {
+							if st, _ := entry["state"].(string); st != "" {
+								return strings.ToLower(st), nil
+							}
+							if st, _ := entry["status"].(string); st != "" {
+								return strings.ToLower(st), nil
+							}
 						}
 					}
 				}
@@ -403,7 +573,7 @@ func (k *KraftDriver) GetLogs(name string, tail int) (string, error) {
 		tail = 200
 	}
 	if kraftBin, err := exec.LookPath("kraft"); err == nil {
-		if out, err := exec.Command(kraftBin, "logs", name).CombinedOutput(); err == nil && len(out) > 0 {
+		if out, err := kraftCmd(kraftBin, "logs", name).CombinedOutput(); err == nil && len(out) > 0 {
 			return tailLines(string(out), tail), nil
 		}
 	}
@@ -432,13 +602,15 @@ func (k *KraftDriver) ListManagedInstances() ([]string, error) {
 	}
 
 	if kraftBin, err := exec.LookPath("kraft"); err == nil {
-		if out, err := exec.Command(kraftBin, "ps", "-o", "json").Output(); err == nil && len(out) > 0 {
-			var psList []map[string]interface{}
-			if json.Unmarshal(out, &psList) == nil {
-				for _, item := range psList {
-					if name, _ := item["name"].(string); IsUnikernelInstanceName(name) && !seen[name] {
-						seen[name] = true
-						result = append(result, name)
+		if out, err := kraftCmd(kraftBin, "ps", "-a", "-o", "json").Output(); err == nil && len(out) > 0 {
+			if jsonBytes := extractJSONArray(out); len(jsonBytes) > 0 {
+				var psList []map[string]interface{}
+				if json.Unmarshal(jsonBytes, &psList) == nil {
+					for _, item := range psList {
+						if name, _ := item["name"].(string); IsUnikernelInstanceName(name) && !seen[name] {
+							seen[name] = true
+							result = append(result, name)
+						}
 					}
 				}
 			}

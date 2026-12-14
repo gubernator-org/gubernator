@@ -388,7 +388,7 @@ var legionJoinCmd = &cobra.Command{
 							}
 							continue
 						}
-						if t.Task.Status == "pending" || t.Task.Status == "pulling" || t.Task.Status == "starting" {
+						if t.Task.Status == "pending" {
 							fmt.Printf("Received Unikernel task %s (Image: %s). Booting...\n", t.Task.ID, t.Image)
 							reportStatus(t.Task.ID, "pulling", "", "", fmt.Sprintf("Pulling unikernel package %s...", t.Image))
 							if pErr := unikernel.PullImage(t.Image); pErr != nil {

@@ -196,5 +196,5 @@ This page is your index to the progressive tutorials included with Gubernator. E
 
 - 3 pure Unikernel blueprints (`01-unikernel-nginx-edge.yml`, `02-unikernel-redis-cache.yml`, `03-unikernel-labels-helloworld.yml`) covering `runtime: unikernel`, `x-gbnt-runtime: unikernel`, and *Labels-First* `gbnt.runtime=unikernel`
 - 2 Hybrid blueprints (`04-hybrid-gateway-postgres.yml`, `05-hybrid-edge-redis-api.yml`) mixing Unikernel edge proxies/caches with Docker Postgres & Sloth-monitored APIs
-- Automatic `--no-kvm` QEMU TCG fallback on VMs without nested hardware virtualization
+- Automatic `--disable-acceleration` QEMU TCG fallback (including cross-arch `x86_64` emulation on ARM64 nodes) on VMs without nested hardware virtualization
 - Integrated in **POC Examples ➔ Unikernels & Hybrid** and `gbnt examples deploy`

@@ -546,8 +546,9 @@ const Map<String, String> _starterTemplates = {
 
 services:
   edge:
-    image: unikraft.org/nginx:1.25
+    image: unikraft.org/nginx:1.15
     runtime: unikernel
+    command: "/nginx -c /nginx/conf/nginx.conf"
     ports:
       - "8080:80"
     labels:
@@ -557,7 +558,6 @@ services:
       - "gbnt.unikernel.vcpus=2"
       - "gbnt.unikernel.memory=256M"
       - "gbnt.unikernel.kvm=auto"
-      - "gbnt.unikernel.rootfs=initrd"
       - "gbnt.node.runtime.unikernel=true"
 ''',
     '[Unikernel] Unikraft Redis Cache MicroVM': '''name: uk-redis-cache
@@ -571,16 +571,16 @@ services:
     labels:
       - "gbnt.unikernel.plat=qemu"
       - "gbnt.unikernel.vcpus=1"
-      - "gbnt.unikernel.memory=512M"
+      - "gbnt.unikernel.memory=256M"
       - "gbnt.unikernel.kvm=auto"
-      - "gbnt.unikernel.rootfs=initrd"
 ''',
     '[Hybrid] Unikernel Gateway + Postgres Docker': '''name: hybrid-shop-api
 
 services:
   gateway:
-    image: unikraft.org/nginx:1.25
+    image: unikraft.org/nginx:1.15
     runtime: unikernel
+    command: "/nginx -c /nginx/conf/nginx.conf"
     ports:
       - "8088:80"
     labels:

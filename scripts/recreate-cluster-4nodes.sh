@@ -89,12 +89,12 @@ for NODE in gbnt-manager gbnt-worker1 gbnt-worker2 gbnt-worker3; do
     multipass exec "$NODE" -- sudo bash -c '
       ARCH=$(uname -m)
       if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
-        apt-get install -y -qq qemu-system-arm qemu-utils iproute2 || true
+        apt-get install -y -qq qemu-system-arm qemu-system-x86 qemu-utils iproute2 || true
       else
         apt-get install -y -qq qemu-system-x86 qemu-utils iproute2 || true
       fi
-      command -v kraft >/dev/null 2>&1 || (curl -sSfL https://get.kraftkit.sh | sh) || true
-      mkdir -p /var/lib/gubernator/unikernels/images /var/lib/gubernator/unikernels/instances
+      command -v kraft >/dev/null 2>&1 || (curl -sSfL https://get.kraftkit.sh | HAS_TTY=n ASK_SUDO=n sh -s -- -y) || true
+      mkdir -p /var/lib/gubernator/unikernels/{images,instances,runtime,config,manifests,sources}
     '
   fi
   multipass exec "$NODE" -- sudo mkdir -p /data/glusterfs/brick1 /var/contenedores
