@@ -12,7 +12,6 @@ import (
 
 	"github.com/gubernator-org/gubernator/internal/audit"
 	"github.com/gubernator-org/gubernator/internal/db"
-	"github.com/gubernator-org/gubernator/internal/secrets"
 )
 
 var (
@@ -36,14 +35,6 @@ func init() {
 	metricsRegistered.Do(func() {
 		_ = prometheus.Register(complianceScoreGauge)
 	})
-	secrets.OnCompliancePackToggledHook = func() {
-		overviewMu.Lock()
-		lastOverview = nil
-		overviewMu.Unlock()
-		if db.DB != nil {
-			_ = EvaluateAllCompliance(db.DB, "MODULE_TOGGLE")
-		}
-	}
 }
 
 // StandardScore summarizes a specific regulatory framework's score and tier.
@@ -63,9 +54,8 @@ type ComplianceOverview struct {
 	EvaluatedAt           time.Time        `json:"evaluated_at"`
 	TriggerSource         string           `json:"trigger_source"` // "SCHEDULER", "MANUAL", "MUTATION"
 	OverallScore          float64          `json:"overall_score"`  // Average score across active frameworks (0-100)
-	OverallStatus         string           `json:"overall_status"` // "EXEMPLARY", "COMPLIANT", "PARTIAL", "ACTION_REQUIRED"
-	CompliancePackEnabled bool             `json:"compliance_pack_enabled"`
-	Standards             []StandardScore  `json:"standards"`
+	OverallStatus     string           `json:"overall_status"` // "EXEMPLARY", "COMPLIANT", "PARTIAL", "ACTION_REQUIRED"
+	Standards         []StandardScore  `json:"standards"`
 	ENS                   ENSSummary       `json:"ens"`
 	NIS2                  NIS2Summary      `json:"nis2"`
 	CIS                   CISDockerSummary `json:"cis"`
@@ -99,13 +89,8 @@ func EvaluateAllCompliance(database *gorm.DB, triggerSource string) ComplianceOv
 		db.DB = database
 	}
 
-	packEnabled := db.IsModuleCompliancePackEnabled()
 	var wg sync.WaitGroup
-	if packEnabled {
-		wg.Add(8)
-	} else {
-		wg.Add(6)
-	}
+	wg.Add(8)
 
 	var ens ENSSummary
 	var nis2 NIS2Summary
@@ -146,18 +131,17 @@ func EvaluateAllCompliance(database *gorm.DB, triggerSource string) ComplianceOv
 		owasp = EvaluateOWASPCompliance(database)
 	}()
 
-	if packEnabled {
-		go func() {
-			defer wg.Done()
-			res := EvaluatePCIDSSCompliance(database)
-			pcidss = &res
-		}()
-		go func() {
-			defer wg.Done()
-			res := EvaluateSOC2Compliance(database)
-			soc2 = &res
-		}()
-	}
+	go func() {
+		defer wg.Done()
+		res := EvaluatePCIDSSCompliance(database)
+		pcidss = &res
+	}()
+
+	go func() {
+		defer wg.Done()
+		res := EvaluateSOC2Compliance(database)
+		soc2 = &res
+	}()
 
 	wg.Wait()
 
@@ -186,13 +170,10 @@ func EvaluateAllCompliance(database *gorm.DB, triggerSource string) ComplianceOv
 	complianceScoreGauge.WithLabelValues("iso27001").Set(isoScore)
 	complianceScoreGauge.WithLabelValues("dora").Set(doraScore)
 	complianceScoreGauge.WithLabelValues("owasp").Set(owaspScore)
+	complianceScoreGauge.WithLabelValues("pcidss").Set(pcidss.OverallScore)
+	complianceScoreGauge.WithLabelValues("soc2").Set(soc2.OverallScore)
 
-	overallScore := (ensScore + nis2Score + cisScore + isoScore + doraScore + owaspScore) / 6.0
-	if packEnabled && pcidss != nil && soc2 != nil {
-		complianceScoreGauge.WithLabelValues("pcidss").Set(pcidss.OverallScore)
-		complianceScoreGauge.WithLabelValues("soc2").Set(soc2.OverallScore)
-		overallScore = (ensScore + nis2Score + cisScore + isoScore + doraScore + owaspScore + pcidss.OverallScore + soc2.OverallScore) / 8.0
-	}
+	overallScore := (ensScore + nis2Score + cisScore + isoScore + doraScore + owaspScore + pcidss.OverallScore + soc2.OverallScore) / 8.0
 
 	overallStatus := "ACTION_REQUIRED"
 	if overallScore >= 95.0 {
@@ -264,40 +245,34 @@ func EvaluateAllCompliance(database *gorm.DB, triggerSource string) ComplianceOv
 			TotalMeasures:  owasp.TotalControls,
 			EvaluatedAt:    now,
 		},
-	}
-
-	if packEnabled && pcidss != nil && soc2 != nil {
-		standards = append(standards,
-			StandardScore{
-				Name:           "PCI-DSS v4.0",
-				Code:           "PCIDSS",
-				Score:          pcidss.OverallScore,
-				Status:         pcidss.Readiness,
-				Category:       pcidss.PostureGrade,
-				CompliantCount: pcidss.CompliantCount,
-				TotalMeasures:  pcidss.TotalControls,
-				EvaluatedAt:    now,
-			},
-			StandardScore{
-				Name:           "AICPA SOC 2 Type II (TSC)",
-				Code:           "SOC2",
-				Score:          soc2.OverallScore,
-				Status:         soc2.Readiness,
-				Category:       soc2.PostureGrade,
-				CompliantCount: soc2.CompliantCount,
-				TotalMeasures:  soc2.TotalControls,
-				EvaluatedAt:    now,
-			},
-		)
+		{
+			Name:           "PCI-DSS v4.0",
+			Code:           "PCIDSS",
+			Score:          pcidss.OverallScore,
+			Status:         pcidss.Readiness,
+			Category:       pcidss.PostureGrade,
+			CompliantCount: pcidss.CompliantCount,
+			TotalMeasures:  pcidss.TotalControls,
+			EvaluatedAt:    now,
+		},
+		{
+			Name:           "AICPA SOC 2 Type II (TSC)",
+			Code:           "SOC2",
+			Score:          soc2.OverallScore,
+			Status:         soc2.Readiness,
+			Category:       soc2.PostureGrade,
+			CompliantCount: soc2.CompliantCount,
+			TotalMeasures:  soc2.TotalControls,
+			EvaluatedAt:    now,
+		},
 	}
 
 	overview := ComplianceOverview{
-		EvaluatedAt:           now,
-		TriggerSource:         triggerSource,
-		OverallScore:          overallScore,
-		OverallStatus:         overallStatus,
-		CompliancePackEnabled: packEnabled,
-		Standards:             standards,
+		EvaluatedAt:   now,
+		TriggerSource: triggerSource,
+		OverallScore:  overallScore,
+		OverallStatus: overallStatus,
+		Standards:     standards,
 		ENS:                   ens,
 		NIS2:                  nis2,
 		CIS:                   cis,

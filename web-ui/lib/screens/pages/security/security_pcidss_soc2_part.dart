@@ -18,7 +18,7 @@ extension _SecurityPCIDSSSOC2Ext on _SecurityPageState {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Extended Compliance Pack active — Apply safe 1-click hardening for $standardKey (MFA, lockout, Caddy WAF enforce, Gatekeeper Cosign, SIEM & encrypted backups).',
+              'Apply safe 1-click hardening for $standardKey (MFA, lockout, Caddy WAF enforce, Gatekeeper Cosign, SIEM & encrypted backups).',
               style: const TextStyle(fontSize: 12),
             ),
           ),

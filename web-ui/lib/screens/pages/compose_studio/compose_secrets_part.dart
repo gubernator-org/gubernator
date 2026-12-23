@@ -8,7 +8,7 @@ extension _ComposeSecretsExt on _ComposeStudioPageState {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'The Praetorian Guard — Secrets & OpenBao',
+          'vault-secrets — OpenBao',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
         ),
         const SizedBox(height: 4),
@@ -222,7 +222,7 @@ extension _ComposeSecretsExt on _ComposeStudioPageState {
     final created = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('New Praetorian Secret'),
+        title: const Text('New Secret (vault-secrets)'),
         content: SizedBox(
           width: 400,
           child: Column(

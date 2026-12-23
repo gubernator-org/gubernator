@@ -1163,4 +1163,26 @@ class ApiService {
       SecretsModulesApi.triggerHASnapshot();
   static Future<HAStatusModel> recoverHASingle() =>
       SecretsModulesApi.recoverHASingle();
+  static Future<String> revealPraetorianSecret(String idOrName) =>
+      SecretsModulesApi.revealPraetorianSecret(idOrName);
+  static Future<String> rotateVaultRootToken() =>
+      SecretsModulesApi.rotateVaultRootToken();
+  static Future<int> importFromOpenBao() =>
+      SecretsModulesApi.importFromOpenBao();
+  static Future<List<VaultAccessTokenModel>> listVaultAccessTokens() =>
+      SecretsModulesApi.listVaultAccessTokens();
+  static Future<Map<String, dynamic>> createVaultAccessToken({
+    required String name,
+    String scope = 'global',
+    String policy = 'read-only',
+    String ttl = '168h',
+  }) =>
+      SecretsModulesApi.createVaultAccessToken(
+        name: name,
+        scope: scope,
+        policy: policy,
+        ttl: ttl,
+      );
+  static Future<void> revokeVaultAccessToken(String idOrName) =>
+      SecretsModulesApi.revokeVaultAccessToken(idOrName);
 }

@@ -72,8 +72,7 @@ type ClusterConfig struct {
 	APIToken                    string `gorm:"type:varchar(255)" json:"api_token"`                                // Bearer token for the REST API (port 4000)
 	TargetVersion               string `gorm:"type:varchar(50)" json:"target_version"`                            // Target version for cluster auto-update
 	ClusterDomain               string `gorm:"type:varchar(255);default:'gbnt.local'" json:"cluster_domain"`      // Base internal DNS domain (default: "gbnt.local")
-	ModuleSecretsEnabled        bool   `gorm:"default:false" json:"module_secrets_enabled"`                       // Optional module: Praetorian Guard (OpenBao)
-	ModuleCompliancePackEnabled bool   `gorm:"default:false" json:"module_compliance_pack_enabled"`               // Optional module: PCI-DSS v4.0 + SOC 2 + 1-click remediator
+	ModuleSecretsEnabled        bool   `gorm:"default:false" json:"module_secrets_enabled"`                       // Optional module: vault-secrets (OpenBao)
 	ModuleHAEnabled             bool   `gorm:"default:false" json:"module_ha_enabled"`                            // Optional module: The Senate (Embedded Raft HA)
 	VaultRootTokenEnc           string `gorm:"type:text" json:"-"`                                                // AES-256-GCM encrypted OpenBao root token
 }
@@ -91,6 +90,22 @@ type PraetorianSecret struct {
 	CreatedBy      string    `gorm:"type:varchar(128)" json:"created_by"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// VaultAccessToken stores metadata and encrypted values for scoped OpenBao access tokens.
+type VaultAccessToken struct {
+	ID             string     `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Name           string     `gorm:"uniqueIndex;type:varchar(128);not null" json:"name"`
+	Scope          string     `gorm:"type:varchar(128);default:'global'" json:"scope"`
+	Policy         string     `gorm:"type:varchar(32);default:'read-only'" json:"policy"` // "read-only" | "read-write"
+	TokenHint      string     `gorm:"type:varchar(64)" json:"token_hint"`
+	EncryptedToken string     `gorm:"type:text;not null" json:"-"`
+	BaoAccessor    string     `gorm:"type:varchar(255)" json:"-"`
+	TTL            string     `gorm:"type:varchar(32)" json:"ttl"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	CreatedBy      string     `gorm:"type:varchar(128)" json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // Runtime identifiers for Dual-Runtime (Docker + Unikernel + Hybrid) orchestration.

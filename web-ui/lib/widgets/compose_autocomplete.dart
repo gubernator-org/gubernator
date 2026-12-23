@@ -44,7 +44,7 @@ class ComposeAutocomplete {
       snippet: '    dns:\n      - 192.168.252.39\n      - 8.8.8.8\n      - 1.1.1.1\n',
     ),
 
-    // The Praetorian Guard (Secrets & OpenBao — shown only when Secrets module is ON)
+    // vault-secrets (OpenBao — shown only when Secrets module is ON)
     ComposeSnippet(
       label: r'${secret:NAME}',
       category: 'Secrets',
@@ -55,14 +55,14 @@ class ComposeAutocomplete {
     ComposeSnippet(
       label: 'gbnt.secret.<ENV>',
       category: 'Secrets',
-      description: 'Map a Praetorian/OpenBao secret to a container environment variable',
+      description: 'Map a vault-secrets / OpenBao secret to a container environment variable',
       icon: Icons.vpn_key,
       snippet: '        - "gbnt.secret.DB_PASSWORD=DB_PASSWORD"\n',
     ),
     ComposeSnippet(
       label: 'gbnt.secrets',
       category: 'Secrets',
-      description: 'Batch-inject multiple Praetorian secrets by name',
+      description: 'Batch-inject multiple vault-secrets entries by name',
       icon: Icons.playlist_add,
       snippet: '        - "gbnt.secrets=DB_PASSWORD,API_KEY"\n',
     ),

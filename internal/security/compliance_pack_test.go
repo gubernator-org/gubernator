@@ -31,11 +31,10 @@ func setupCompliancePackTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("migrate: %v", err)
 	}
 	database.Create(&db.ClusterConfig{
-		ID:                          "global",
-		JoinToken:                   "join-tok",
-		APIToken:                    "api-tok",
-		ClusterDomain:               "gbnt.local",
-		ModuleCompliancePackEnabled: false,
+		ID:            "global",
+		JoinToken:     "join-tok",
+		APIToken:      "api-tok",
+		ClusterDomain: "gbnt.local",
 	})
 	db.DB = database
 	return database
@@ -63,36 +62,20 @@ func TestPCIDSSAndSOC2EvaluationAndReports(t *testing.T) {
 	}
 }
 
-func TestEvaluateAllComplianceToggleGating(t *testing.T) {
+func TestEvaluateAllComplianceAlwaysIncludesAllEightStandards(t *testing.T) {
 	database := setupCompliancePackTestDB(t)
 
-	off := EvaluateAllCompliance(database, "TEST_OFF")
-	if off.CompliancePackEnabled {
-		t.Fatalf("expected CompliancePackEnabled=false")
+	overview := EvaluateAllCompliance(database, "TEST_ALWAYS_ON")
+	if len(overview.Standards) != 8 {
+		t.Fatalf("expected 8 standards always enabled, got %d", len(overview.Standards))
 	}
-	if len(off.Standards) != 6 {
-		t.Fatalf("expected 6 standards when pack OFF, got %d", len(off.Standards))
-	}
-	if off.PCIDSS != nil || off.SOC2 != nil {
-		t.Fatalf("expected PCIDSS/SOC2 nil when pack OFF")
-	}
-
-	_ = db.SetClusterModuleFlag("compliance_pack", true)
-	on := EvaluateAllCompliance(database, "TEST_ON")
-	if !on.CompliancePackEnabled {
-		t.Fatalf("expected CompliancePackEnabled=true")
-	}
-	if len(on.Standards) != 8 {
-		t.Fatalf("expected 8 standards when pack ON, got %d", len(on.Standards))
-	}
-	if on.PCIDSS == nil || on.SOC2 == nil {
-		t.Fatalf("expected PCIDSS/SOC2 populated when pack ON")
+	if overview.PCIDSS == nil || overview.SOC2 == nil {
+		t.Fatalf("expected PCIDSS/SOC2 populated by default")
 	}
 }
 
 func TestUniversalRemediateCompliance(t *testing.T) {
 	database := setupCompliancePackTestDB(t)
-	_ = db.SetClusterModuleFlag("compliance_pack", true)
 
 	// Single control fix
 	single, err := RemediateCompliance(database, "PCIDSS", "pci.req8.identify_auth", "admin")

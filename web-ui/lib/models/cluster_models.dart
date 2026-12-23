@@ -948,7 +948,6 @@ class DeployStackResult {
 /// Optional enterprise cluster modules state (all default to OFF).
 class ClusterModulesState {
   final bool secretsEnabled;
-  final bool compliancePackEnabled;
   final bool haEnabled;
   final bool haRunning;
   final String haRole;
@@ -963,7 +962,6 @@ class ClusterModulesState {
 
   const ClusterModulesState({
     this.secretsEnabled = false,
-    this.compliancePackEnabled = false,
     this.haEnabled = false,
     this.haRunning = false,
     this.haRole = 'Stopped',
@@ -980,7 +978,6 @@ class ClusterModulesState {
   factory ClusterModulesState.fromJson(Map<String, dynamic> json) {
     return ClusterModulesState(
       secretsEnabled: json['secrets_enabled'] == true,
-      compliancePackEnabled: json['compliance_pack_enabled'] == true,
       haEnabled: json['ha_enabled'] == true,
       haRunning: json['ha_running'] == true,
       haRole: json['ha_role']?.toString() ?? 'Stopped',
@@ -1031,6 +1028,45 @@ class PraetorianSecret {
       syncedToBao: json['synced_to_bao'] == true,
       createdBy: json['created_by']?.toString() ?? '',
       updatedAt: json['updated_at']?.toString() ?? '',
+    );
+  }
+}
+
+/// Scoped OpenBao access token metadata managed under vault-secrets.
+class VaultAccessTokenModel {
+  final String id;
+  final String name;
+  final String scope;
+  final String policy;
+  final String tokenHint;
+  final String ttl;
+  final String? expiresAt;
+  final String createdBy;
+  final String createdAt;
+
+  const VaultAccessTokenModel({
+    required this.id,
+    required this.name,
+    this.scope = 'global',
+    this.policy = 'read-only',
+    this.tokenHint = '****',
+    this.ttl = '',
+    this.expiresAt,
+    this.createdBy = '',
+    this.createdAt = '',
+  });
+
+  factory VaultAccessTokenModel.fromJson(Map<String, dynamic> json) {
+    return VaultAccessTokenModel(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      scope: json['scope']?.toString() ?? 'global',
+      policy: json['policy']?.toString() ?? 'read-only',
+      tokenHint: json['token_hint']?.toString() ?? '****',
+      ttl: json['ttl']?.toString() ?? '',
+      expiresAt: json['expires_at']?.toString(),
+      createdBy: json['created_by']?.toString() ?? '',
+      createdAt: json['created_at']?.toString() ?? '',
     );
   }
 }

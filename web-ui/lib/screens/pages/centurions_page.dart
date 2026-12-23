@@ -611,12 +611,12 @@ class _CenturionsPageState extends State<CenturionsPage> {
                                           const DataColumn(label: Text('RUNTIMES')),
                                           DataColumn(label: const Text('STATUS'), onSort: (col, asc) => setState(() { _sortColumnIndex = col; _sortAscending = asc; })),
                                           const DataColumn(label: Text('SCHEDULING (STACKS)')),
+                                          const DataColumn(label: Text('ACTIONS')),
                                           const DataColumn(label: Text('CPU')),
                                           const DataColumn(label: Text('MEMORY (USED / TOTAL)')),
                                           const DataColumn(label: Text('HOST DISK (USED / TOTAL)')),
                                           const DataColumn(label: Text('NETWORK')),
                                           const DataColumn(label: Text('LABELS')),
-                                          const DataColumn(label: Text('ACTIONS')),
                                         ],
                                         rows: filteredNodes.map((n) => DataRow(cells: [
                                           DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
@@ -743,53 +743,8 @@ class _CenturionsPageState extends State<CenturionsPage> {
                                                ),
                                              ),
                                            ),
-                                           DataCell(SizedBox(width: 90, child: _buildMiniThermometer(theme, '${n.cpuPercent.toStringAsFixed(1)}%', n.cpuPercent, const Color(0xFF3B82F6)))),
-                                          DataCell(SizedBox(width: 170, child: _buildMiniThermometer(theme, '${_formatBytes(n.memUsedBytes)} / ${_formatBytes(n.memTotalBytes)}', n.memPercent, const Color(0xFF10B981)))),
-                                          DataCell(SizedBox(
-                                            width: 170,
-                                            child: _buildMiniThermometer(
-                                              theme,
-                                              n.diskTotalBytes > 0 ? '${_formatBytes(n.diskUsedBytes)} / ${_formatBytes(n.diskTotalBytes)}' : '0 B',
-                                              n.diskPercent,
-                                              n.diskPercent > 85 ? Colors.redAccent : (n.diskPercent > 70 ? Colors.orangeAccent : const Color(0xFF0EA5E9)),
-                                            ),
-                                          )),
-                                          DataCell(Text(_formatNetSpeed(n.netBps), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: Color(0xFF8B5CF6)))),
-                                          DataCell(
-                                            n.labels.isEmpty
-                                                ? const Text('-')
-                                                : Wrap(
-                                                    spacing: 4,
-                                                    runSpacing: 4,
-                                                    children: n.labels.entries.map((entry) {
-                                                      final isFixed = entry.key == 'gbnt.node.role' || entry.key == 'gbnt.node.arch';
-                                                      return Container(
-                                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                        decoration: BoxDecoration(
-                                                          color: isFixed
-                                                              ? theme.colorScheme.primary.withValues(alpha: 0.1)
-                                                              : theme.colorScheme.secondary.withValues(alpha: 0.1),
-                                                          borderRadius: BorderRadius.circular(4),
-                                                          border: Border.all(
-                                                            color: isFixed
-                                                                ? theme.colorScheme.primary.withValues(alpha: 0.3)
-                                                                : theme.colorScheme.secondary.withValues(alpha: 0.3),
-                                                          ),
-                                                        ),
-                                                        child: Text(
-                                                          '${entry.key}=${entry.value}',
-                                                          style: TextStyle(
-                                                            fontSize: 10,
-                                                            fontWeight: FontWeight.bold,
-                                                            color: isFixed ? theme.colorScheme.primary : theme.colorScheme.secondary,
-                                                          ),
-                                                        ),
-                                                      );
-                                                    }).toList(),
-                                                  ),
-                                          ),
-                                          DataCell(
-                                            PopupMenuButton<String>(
+                                           DataCell(
+                                             PopupMenuButton<String>(
                                                  icon: const Icon(Icons.more_vert, size: 20),
                                                  tooltip: 'Node Actions',
                                                  onSelected: (action) {
@@ -844,6 +799,51 @@ class _CenturionsPageState extends State<CenturionsPage> {
                                                    PopupMenuItem(value: 'leave', enabled: n.status != 'left', child: const Row(children: [Icon(Icons.exit_to_app, size: 18, color: Colors.redAccent), SizedBox(width: 8), Text('Force Leave')])),
                                                  ],
                                                ),
+                                           ),
+                                           DataCell(SizedBox(width: 90, child: _buildMiniThermometer(theme, '${n.cpuPercent.toStringAsFixed(1)}%', n.cpuPercent, const Color(0xFF3B82F6)))),
+                                          DataCell(SizedBox(width: 170, child: _buildMiniThermometer(theme, '${_formatBytes(n.memUsedBytes)} / ${_formatBytes(n.memTotalBytes)}', n.memPercent, const Color(0xFF10B981)))),
+                                          DataCell(SizedBox(
+                                            width: 170,
+                                            child: _buildMiniThermometer(
+                                              theme,
+                                              n.diskTotalBytes > 0 ? '${_formatBytes(n.diskUsedBytes)} / ${_formatBytes(n.diskTotalBytes)}' : '0 B',
+                                              n.diskPercent,
+                                              n.diskPercent > 85 ? Colors.redAccent : (n.diskPercent > 70 ? Colors.orangeAccent : const Color(0xFF0EA5E9)),
+                                            ),
+                                          )),
+                                          DataCell(Text(_formatNetSpeed(n.netBps), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: Color(0xFF8B5CF6)))),
+                                          DataCell(
+                                            n.labels.isEmpty
+                                                ? const Text('-')
+                                                : Wrap(
+                                                    spacing: 4,
+                                                    runSpacing: 4,
+                                                    children: n.labels.entries.map((entry) {
+                                                      final isFixed = entry.key == 'gbnt.node.role' || entry.key == 'gbnt.node.arch';
+                                                      return Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                        decoration: BoxDecoration(
+                                                          color: isFixed
+                                                              ? theme.colorScheme.primary.withValues(alpha: 0.1)
+                                                              : theme.colorScheme.secondary.withValues(alpha: 0.1),
+                                                          borderRadius: BorderRadius.circular(4),
+                                                          border: Border.all(
+                                                            color: isFixed
+                                                                ? theme.colorScheme.primary.withValues(alpha: 0.3)
+                                                                : theme.colorScheme.secondary.withValues(alpha: 0.3),
+                                                          ),
+                                                        ),
+                                                        child: Text(
+                                                          '${entry.key}=${entry.value}',
+                                                          style: TextStyle(
+                                                            fontSize: 10,
+                                                            fontWeight: FontWeight.bold,
+                                                            color: isFixed ? theme.colorScheme.primary : theme.colorScheme.secondary,
+                                                          ),
+                                                        ),
+                                                      );
+                                                    }).toList(),
+                                                  ),
                                           ),
                                         ])).toList(),
                                       ),

@@ -92,12 +92,13 @@ func TestEvaluateAllCompliance(t *testing.T) {
 	if overview.OverallScore <= 0 {
 		t.Errorf("expected positive overall score, got %.2f", overview.OverallScore)
 	}
-	if len(overview.Standards) != 6 {
-		t.Fatalf("expected 6 standards, got %d", len(overview.Standards))
+	if len(overview.Standards) != 8 {
+		t.Fatalf("expected 8 standards, got %d", len(overview.Standards))
 	}
 	if overview.Standards[0].Code != "ENS" || overview.Standards[1].Code != "NIS2" ||
 		overview.Standards[2].Code != "CIS" || overview.Standards[3].Code != "ISO27001" ||
-		overview.Standards[4].Code != "DORA" || overview.Standards[5].Code != "OWASP" {
+		overview.Standards[4].Code != "DORA" || overview.Standards[5].Code != "OWASP" ||
+		overview.Standards[6].Code != "PCIDSS" || overview.Standards[7].Code != "SOC2" {
 		t.Errorf("unexpected standards order: %+v", overview.Standards)
 	}
 

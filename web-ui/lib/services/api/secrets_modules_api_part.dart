@@ -13,7 +13,7 @@ extension SecretsModulesApi on ApiService {
     throw Exception('Failed to load cluster modules: ${response.statusCode}');
   }
 
-  /// Toggles an optional cluster module ('secrets', 'compliance_pack', or 'ha').
+  /// Toggles an optional cluster module ('secrets' or 'ha').
   static Future<ClusterModulesState> toggleClusterModule(String moduleId, bool enabled) async {
     final response = await http.post(
       Uri.parse('/api/modules/$moduleId/toggle'),
@@ -245,4 +245,119 @@ extension SecretsModulesApi on ApiService {
 
   static Future<HAStatusModel> recoverHASingle() =>
       _haPost('/api/ha/recover-single');
+
+  /// Reveals a secret's plaintext value (admin-only, audited).
+  static Future<String> revealPraetorianSecret(String idOrName) async {
+    final response = await http.get(
+      Uri.parse('/api/secrets/${Uri.encodeComponent(idOrName)}/reveal'),
+      headers: ApiService.authHeaders,
+    );
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return data['value']?.toString() ?? '';
+    }
+    String message = 'Failed to reveal secret (${response.statusCode})';
+    try {
+      final err = jsonDecode(response.body) as Map<String, dynamic>;
+      if (err['error'] != null) message = err['error'].toString();
+    } catch (_) {}
+    throw Exception(message);
+  }
+
+  /// Rotates the OpenBao root token and restarts OpenBao if active.
+  static Future<String> rotateVaultRootToken() async {
+    final response = await http.post(
+      Uri.parse('/api/secrets/vault/rotate-token'),
+      headers: ApiService.authHeaders,
+    );
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return data['token']?.toString() ?? '';
+    }
+    String message = 'Failed to rotate root token (${response.statusCode})';
+    try {
+      final err = jsonDecode(response.body) as Map<String, dynamic>;
+      if (err['error'] != null) message = err['error'].toString();
+    } catch (_) {}
+    throw Exception(message);
+  }
+
+  /// Imports secrets stored directly in OpenBao KV v2 into encrypted SQLite.
+  static Future<int> importFromOpenBao() async {
+    final response = await http.post(
+      Uri.parse('/api/secrets/vault/import'),
+      headers: ApiService.authHeaders,
+    );
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return (data['imported'] as num?)?.toInt() ?? 0;
+    }
+    String message = 'Failed to import from OpenBao (${response.statusCode})';
+    try {
+      final err = jsonDecode(response.body) as Map<String, dynamic>;
+      if (err['error'] != null) message = err['error'].toString();
+    } catch (_) {}
+    throw Exception(message);
+  }
+
+  /// Lists scoped OpenBao access token metadata.
+  static Future<List<VaultAccessTokenModel>> listVaultAccessTokens() async {
+    final response = await http.get(
+      Uri.parse('/api/secrets/tokens'),
+      headers: ApiService.authHeaders,
+    );
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final list = data['tokens'] as List? ?? [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(VaultAccessTokenModel.fromJson)
+          .toList();
+    }
+    throw Exception('Failed to list access tokens: ${response.statusCode}');
+  }
+
+  /// Creates a new scoped OpenBao access token.
+  static Future<Map<String, dynamic>> createVaultAccessToken({
+    required String name,
+    String scope = 'global',
+    String policy = 'read-only',
+    String ttl = '168h',
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/secrets/tokens'),
+      headers: ApiService.authHeaders,
+      body: jsonEncode({
+        'name': name,
+        'scope': scope,
+        'policy': policy,
+        'ttl': ttl,
+      }),
+    );
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    String message = 'Failed to create access token (${response.statusCode})';
+    try {
+      final err = jsonDecode(response.body) as Map<String, dynamic>;
+      if (err['error'] != null) message = err['error'].toString();
+    } catch (_) {}
+    throw Exception(message);
+  }
+
+  /// Revokes and deletes a scoped OpenBao access token.
+  static Future<void> revokeVaultAccessToken(String idOrName) async {
+    final response = await http.delete(
+      Uri.parse('/api/secrets/tokens/${Uri.encodeComponent(idOrName)}'),
+      headers: ApiService.authHeaders,
+    );
+    if (response.statusCode != 200) {
+      String message = 'Failed to revoke token (${response.statusCode})';
+      try {
+        final err = jsonDecode(response.body) as Map<String, dynamic>;
+        if (err['error'] != null) message = err['error'].toString();
+      } catch (_) {}
+      throw Exception(message);
+    }
+  }
 }

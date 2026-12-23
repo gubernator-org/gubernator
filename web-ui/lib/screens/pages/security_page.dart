@@ -135,13 +135,17 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
   List<GitCredentialModel> _gitCredentials = [];
   bool _gitCredsLoading = false;
 
-  // The Praetorian Guard (OpenBao Secrets Vault) State
+  // vault-secrets (OpenBao Secrets & Access Tokens) State
   List<PraetorianSecret> _praetorianSecrets = [];
+  List<VaultAccessTokenModel> _vaultTokens = [];
   Map<String, dynamic>? _vaultStatus;
   bool _praetorianLoading = false;
   bool _praetorianBusy = false;
+  String _vaultSecretsSubView = 'secrets'; // 'secrets' | 'tokens'
+  String _vaultSecretSearch = '';
+  String _vaultSecretScopeFilter = 'ALL';
 
-  // Extended Compliance Pack (PCI-DSS v4.0, SOC 2 Type II & Universal Remediator)
+  // Built-in Regulatory Standards (PCI-DSS v4.0, SOC 2 Type II & Universal Remediator)
   PCIDSSSummaryModel? _pcidssSummary;
   bool _pcidssLoading = false;
   String _pcidssStatusFilter = 'ALL';
@@ -181,16 +185,12 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
           if (_isoSummary == null && !_isoLoading) _loadISO27001Status();
           if (_doraSummary == null && !_doraLoading) _loadDORAStatus();
           if (_owaspSummary == null && !_owaspLoading) _loadOWASPStatus();
-          if (widget.state.modules.compliancePackEnabled) {
-            if (_pcidssSummary == null && !_pcidssLoading) _loadPCIDSSStatus();
-            if (_soc2Summary == null && !_soc2Loading) _loadSOC2Status();
-          }
+          if (_pcidssSummary == null && !_pcidssLoading) _loadPCIDSSStatus();
+          if (_soc2Summary == null && !_soc2Loading) _loadSOC2Status();
         } else if (_tabController.index == 5) {
           if (_owaspSummary == null && !_owaspLoading) _loadOWASPStatus();
-          if (widget.state.modules.compliancePackEnabled) {
-            if (_pcidssSummary == null && !_pcidssLoading) _loadPCIDSSStatus();
-            if (_soc2Summary == null && !_soc2Loading) _loadSOC2Status();
-          }
+          if (_pcidssSummary == null && !_pcidssLoading) _loadPCIDSSStatus();
+          if (_soc2Summary == null && !_soc2Loading) _loadSOC2Status();
           if (_owaspDastHistory.isEmpty) _loadOWASPDASTHistory();
         } else if (_tabController.index == 7) {
           _loadPraetorianSecrets();
@@ -237,10 +237,8 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
     if (widget.state.modules.secretsEnabled) {
       _loadPraetorianSecrets();
     }
-    if (widget.state.modules.compliancePackEnabled) {
-      _loadPCIDSSStatus();
-      _loadSOC2Status();
-    }
+    _loadPCIDSSStatus();
+    _loadSOC2Status();
   }
 
   Future<void> _loadPCIDSSStatus() async {
@@ -307,9 +305,14 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
     try {
       final list = await ApiService.listPraetorianSecrets();
       final status = await ApiService.getPraetorianVaultStatus();
+      List<VaultAccessTokenModel> tokens = [];
+      try {
+        tokens = await ApiService.listVaultAccessTokens();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _praetorianSecrets = list;
+        _vaultTokens = tokens;
         _vaultStatus = status;
         _praetorianLoading = false;
       });

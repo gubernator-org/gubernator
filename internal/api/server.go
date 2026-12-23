@@ -455,9 +455,15 @@ func Start(ctx context.Context) error {
 			secretsRoute.GET("", SecretsListHandler)
 			secretsRoute.POST("", SecretUpsertHandler)
 			secretsRoute.DELETE("/:id", SecretDeleteHandler)
+			secretsRoute.GET("/:id/reveal", SecretRevealHandler)
 			secretsRoute.GET("/vault/status", SecretsVaultStatusHandler)
 			secretsRoute.POST("/vault/sync", SecretsVaultSyncHandler)
+			secretsRoute.POST("/vault/import", SecretsVaultImportHandler)
 			secretsRoute.GET("/vault/token", SecretsVaultTokenHandler)
+			secretsRoute.POST("/vault/rotate-token", SecretsVaultRotateTokenHandler)
+			secretsRoute.GET("/tokens", SecretsTokenListHandler)
+			secretsRoute.POST("/tokens", SecretsTokenCreateHandler)
+			secretsRoute.DELETE("/tokens/:id", SecretsTokenRevokeHandler)
 		}
 
 		haRoute := v1.Group("/ha", authMiddleware)

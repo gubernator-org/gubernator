@@ -9,7 +9,6 @@ class ClusterModulesCard extends StatefulWidget {
   final DashboardState state;
   final VoidCallback onRefresh;
   final VoidCallback? onOpenSecrets;
-  final VoidCallback? onOpenCompliance;
   final VoidCallback? onOpenHA;
 
   const ClusterModulesCard({
@@ -17,7 +16,6 @@ class ClusterModulesCard extends StatefulWidget {
     required this.state,
     required this.onRefresh,
     this.onOpenSecrets,
-    this.onOpenCompliance,
     this.onOpenHA,
   });
 
@@ -65,9 +63,7 @@ class _ClusterModulesCardState extends State<ClusterModulesCard> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final m = widget.state.modules;
-    final activeCount = (m.secretsEnabled ? 1 : 0) +
-        (m.compliancePackEnabled ? 1 : 0) +
-        (m.haEnabled ? 1 : 0);
+    final activeCount = (m.secretsEnabled ? 1 : 0) + (m.haEnabled ? 1 : 0);
     final nodeCount = m.nodeCount > 0 ? m.nodeCount : widget.state.nodes.length;
     final haEligible = nodeCount >= 2;
     final haRecommended = nodeCount >= 3;
@@ -95,7 +91,7 @@ class _ClusterModulesCardState extends State<ClusterModulesCard> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    '$activeCount/3 active',
+                    '$activeCount/2 active',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -132,7 +128,7 @@ class _ClusterModulesCardState extends State<ClusterModulesCard> {
                     moduleId: 'secrets',
                     icon: Icons.enhanced_encryption_outlined,
                     accent: const Color(0xFF10B981),
-                    title: 'The Praetorian Guard',
+                    title: 'vault-secrets',
                     subtitle: 'Secret Management · OpenBao',
                     description:
                         'Despliega OpenBao en gbnt-net con DNS (${m.vaultDns}) e inyección cifrada en Compose / Compose Studio sin contraseñas en texto plano.',
@@ -164,45 +160,12 @@ class _ClusterModulesCardState extends State<ClusterModulesCard> {
                               FilledButton.tonalIcon(
                                 onPressed: widget.onOpenSecrets,
                                 icon: const Icon(Icons.vpn_key_outlined, size: 15),
-                                label: const Text('Manage Secrets'),
+                                label: const Text('Manage vault-secrets'),
                               ),
                             OutlinedButton.icon(
                               onPressed: () => html.window.open(m.vaultUrl, '_blank'),
                               icon: const Icon(Icons.open_in_new, size: 14),
                               label: const Text('OpenBao UI'),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  _buildModuleTile(
-                    theme: theme,
-                    isDark: isDark,
-                    moduleId: 'compliance_pack',
-                    icon: Icons.verified_user_outlined,
-                    accent: const Color(0xFF8B5CF6),
-                    title: 'Extended Compliance Pack',
-                    subtitle: 'PCI-DSS v4.0 · SOC 2 · 1-Click Remediator',
-                    description:
-                        'Añade auditorías PCI-DSS v4.0, SOC 2 Type II y auto-remediación 1-click extendida a todos los estándares de cumplimiento.',
-                    enabled: m.compliancePackEnabled,
-                    canToggle: _isAdmin,
-                    disabledReason: _isAdmin ? null : 'Solo administradores',
-                    badges: [
-                      _MiniBadge(
-                        label: m.compliancePackEnabled ? 'ACTIVO' : 'OFF por defecto',
-                        color: m.compliancePackEnabled ? const Color(0xFF8B5CF6) : Colors.grey,
-                      ),
-                      const _MiniBadge(
-                        label: 'PCI-DSS v4.0 + SOC 2 + 1-Click',
-                        color: Colors.deepPurpleAccent,
-                      ),
-                    ],
-                    actions: m.compliancePackEnabled && widget.onOpenCompliance != null
-                        ? [
-                            FilledButton.tonalIcon(
-                              onPressed: widget.onOpenCompliance,
-                              icon: const Icon(Icons.verified_user_outlined, size: 15),
-                              label: const Text('Compliance Hub'),
                             ),
                           ]
                         : null,

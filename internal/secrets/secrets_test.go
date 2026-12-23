@@ -18,7 +18,7 @@ func setupTestDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open in-memory sqlite: %v", err)
 	}
-	if err := database.AutoMigrate(&db.ClusterConfig{}, &db.PraetorianSecret{}); err != nil {
+	if err := database.AutoMigrate(&db.ClusterConfig{}, &db.PraetorianSecret{}, &db.VaultAccessToken{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	database.Create(&db.ClusterConfig{
@@ -182,5 +182,48 @@ func TestResolveContainerEnv(t *testing.T) {
 	// Missing secret must error cleanly
 	if _, _, err := ResolveContainerEnv([]string{"X=${secret:DOES_NOT_EXIST}"}, nil, "myapp"); err == nil {
 		t.Errorf("expected error for missing secret placeholder")
+	}
+}
+
+func TestRevealSecretAndVaultAccessTokens(t *testing.T) {
+	setupTestDB(t)
+	sec, err := UpsertSecret("API_MASTER_KEY", "secret-value-123456", "Main API key", "global", "admin")
+	if err != nil {
+		t.Fatalf("UpsertSecret failed: %v", err)
+	}
+	gotMeta, gotPlain, err := RevealSecret(sec.ID)
+	if err != nil {
+		t.Fatalf("RevealSecret failed: %v", err)
+	}
+	if gotMeta.Name != "API_MASTER_KEY" || gotPlain != "secret-value-123456" {
+		t.Fatalf("unexpected RevealSecret output: %s / %q", gotMeta.Name, gotPlain)
+	}
+
+	tok, plainTok, err := CreateVaultAccessToken("payments-ro", "payments", "read-only", "24h", "admin")
+	if err != nil {
+		t.Fatalf("CreateVaultAccessToken failed: %v", err)
+	}
+	if plainTok == "" || !strings.HasPrefix(plainTok, "bao-") {
+		t.Fatalf("unexpected plaintext token: %q", plainTok)
+	}
+	if tok.ExpiresAt == nil {
+		t.Errorf("expected ExpiresAt to be populated for TTL 24h")
+	}
+	rawJSON, _ := json.Marshal(tok)
+	if strings.Contains(string(rawJSON), "encrypted_token") || strings.Contains(string(rawJSON), plainTok) {
+		t.Fatalf("access token JSON leaked sensitive value: %s", string(rawJSON))
+	}
+
+	list, err := ListVaultAccessTokens()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("expected 1 access token, got %d (err=%v)", len(list), err)
+	}
+
+	if err := RevokeVaultAccessToken(tok.ID); err != nil {
+		t.Fatalf("RevokeVaultAccessToken failed: %v", err)
+	}
+	listAfter, _ := ListVaultAccessTokens()
+	if len(listAfter) != 0 {
+		t.Fatalf("expected 0 tokens after revoke, got %d", len(listAfter))
 	}
 }

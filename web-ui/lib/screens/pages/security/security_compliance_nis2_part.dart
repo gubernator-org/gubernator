@@ -6,12 +6,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
   // ---------------------------------------------------------------------------
 
   Widget _buildComplianceHubTab(bool isDark, Color primaryColor) {
-    final packEnabled = widget.state.modules.compliancePackEnabled;
-    final activeStd = (!packEnabled &&
-            (_selectedComplianceStandard == "PCIDSS" ||
-                _selectedComplianceStandard == "SOC2"))
-        ? "NIS2"
-        : _selectedComplianceStandard;
+    final activeStd = _selectedComplianceStandard;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -104,37 +99,35 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                   }
                 },
               ),
-              if (packEnabled) ...[
-                _buildStandardPill(
-                  isDark: isDark,
-                  primaryColor: const Color(0xFFEC4899),
-                  title: "💳 PCI-DSS v4.0",
-                  isSelected: activeStd == "PCIDSS",
-                  onTap: () {
-                    _updateState(() => _selectedComplianceStandard = "PCIDSS");
-                    if (_pcidssSummary == null) {
-                      _loadPCIDSSStatus();
-                    }
-                  },
-                ),
-                _buildStandardPill(
-                  isDark: isDark,
-                  primaryColor: const Color(0xFF0EA5E9),
-                  title: "🏛️ SOC 2 Type II",
-                  isSelected: activeStd == "SOC2",
-                  onTap: () {
-                    _updateState(() => _selectedComplianceStandard = "SOC2");
-                    if (_soc2Summary == null) {
-                      _loadSOC2Status();
-                    }
-                  },
-                ),
-              ],
+              _buildStandardPill(
+                isDark: isDark,
+                primaryColor: const Color(0xFFEC4899),
+                title: "💳 PCI-DSS v4.0",
+                isSelected: activeStd == "PCIDSS",
+                onTap: () {
+                  _updateState(() => _selectedComplianceStandard = "PCIDSS");
+                  if (_pcidssSummary == null) {
+                    _loadPCIDSSStatus();
+                  }
+                },
+              ),
+              _buildStandardPill(
+                isDark: isDark,
+                primaryColor: const Color(0xFF0EA5E9),
+                title: "🏛️ SOC 2 Type II",
+                isSelected: activeStd == "SOC2",
+                onTap: () {
+                  _updateState(() => _selectedComplianceStandard = "SOC2");
+                  if (_soc2Summary == null) {
+                    _loadSOC2Status();
+                  }
+                },
+              ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        if (packEnabled) _buildUniversalRemediationStrip(isDark, activeStd),
+        _buildUniversalRemediationStrip(isDark, activeStd),
 
         // Active Standard Dashboard View
         Expanded(
@@ -462,24 +455,22 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 flagIcon: "🏛️",
                 accentColor: const Color(0xFFF59E0B),
               ),
-              if (widget.state.modules.compliancePackEnabled) ...[
-                _buildComplianceMiniPill(
-                  isDark: isDark,
-                  standardKey: "PCIDSS",
-                  title: "PCI-DSS v4",
-                  score: overview?.getStandard("PCIDSS")?.score ?? (_pcidssSummary?.overallScore ?? 0.0),
-                  flagIcon: "💳",
-                  accentColor: const Color(0xFFEC4899),
-                ),
-                _buildComplianceMiniPill(
-                  isDark: isDark,
-                  standardKey: "SOC2",
-                  title: "SOC 2 II",
-                  score: overview?.getStandard("SOC2")?.score ?? (_soc2Summary?.overallScore ?? 0.0),
-                  flagIcon: "🏛️",
-                  accentColor: const Color(0xFF0EA5E9),
-                ),
-              ],
+              _buildComplianceMiniPill(
+                isDark: isDark,
+                standardKey: "PCIDSS",
+                title: "PCI-DSS v4",
+                score: overview?.getStandard("PCIDSS")?.score ?? (_pcidssSummary?.overallScore ?? 0.0),
+                flagIcon: "💳",
+                accentColor: const Color(0xFFEC4899),
+              ),
+              _buildComplianceMiniPill(
+                isDark: isDark,
+                standardKey: "SOC2",
+                title: "SOC 2 II",
+                score: overview?.getStandard("SOC2")?.score ?? (_soc2Summary?.overallScore ?? 0.0),
+                flagIcon: "🏛️",
+                accentColor: const Color(0xFF0EA5E9),
+              ),
             ],
           ),
 
@@ -488,22 +479,21 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (widget.state.modules.compliancePackEnabled)
-                ElevatedButton.icon(
-                  onPressed: _universalRemediating ? null : () => _confirmAndRunUniversalRemediation("ALL"),
-                  icon: const Icon(Icons.bolt, size: 18),
-                  label: Text(
-                    _universalRemediating ? "Remediating..." : "1-Click Remediate All",
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF8B5CF6),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    elevation: 2,
-                  ),
+              ElevatedButton.icon(
+                onPressed: _universalRemediating ? null : () => _confirmAndRunUniversalRemediation("ALL"),
+                icon: const Icon(Icons.bolt, size: 18),
+                label: Text(
+                  _universalRemediating ? "Remediating..." : "1-Click Remediate All",
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF8B5CF6),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  elevation: 2,
+                ),
+              ),
               ElevatedButton.icon(
                 onPressed: _evaluatingAllCompliance ? null : _evaluateAllCompliance,
                 icon: _evaluatingAllCompliance

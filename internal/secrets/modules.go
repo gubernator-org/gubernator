@@ -12,10 +12,6 @@ import (
 // CoreDNS hosts and Caddyfile whenever OpenBao is toggled on or off (avoids import cycles).
 var OnVaultTopologyChangedHook func()
 
-// OnCompliancePackToggledHook is registered by internal/security to invalidate cached
-// compliance overview results whenever the Compliance Pack toggle changes.
-var OnCompliancePackToggledHook func()
-
 // OnHAToggledHook is registered by internal/ha to start/stop the embedded Raft engine.
 var OnHAToggledHook func(enabled bool) error
 
@@ -24,9 +20,8 @@ var GetHARuntimeStateHook func() (bool, string)
 
 // ClusterModulesState summarizes all optional cluster modules and live runtime readiness.
 type ClusterModulesState struct {
-	SecretsEnabled        bool   `json:"secrets_enabled"`
-	CompliancePackEnabled bool   `json:"compliance_pack_enabled"`
-	HAEnabled             bool   `json:"ha_enabled"`
+	SecretsEnabled   bool   `json:"secrets_enabled"`
+	HAEnabled        bool   `json:"ha_enabled"`
 	HARunning             bool   `json:"ha_running"`
 	HARole                string `json:"ha_role"`
 	VaultRunning          bool   `json:"vault_running"`
@@ -66,9 +61,8 @@ func BuildClusterModulesState() ClusterModulesState {
 		haRunning, haRole = GetHARuntimeStateHook()
 	}
 	return ClusterModulesState{
-		SecretsEnabled:        secretsEnabled,
-		CompliancePackEnabled: db.IsModuleCompliancePackEnabled(),
-		HAEnabled:             db.IsModuleHAEnabled(),
+		SecretsEnabled:   secretsEnabled,
+		HAEnabled:        db.IsModuleHAEnabled(),
 		HARunning:             haRunning,
 		HARole:                haRole,
 		VaultRunning:          vaultRunning,
@@ -106,15 +100,6 @@ func ToggleClusterModule(module string, enabled bool) (ClusterModulesState, int,
 		}
 		return BuildClusterModulesState(), http.StatusOK, nil
 
-	case "compliance_pack":
-		if err := db.SetClusterModuleFlag("compliance_pack", enabled); err != nil {
-			return BuildClusterModulesState(), http.StatusInternalServerError, err
-		}
-		if OnCompliancePackToggledHook != nil {
-			OnCompliancePackToggledHook()
-		}
-		return BuildClusterModulesState(), http.StatusOK, nil
-
 	case "ha":
 		if enabled {
 			nodes := activeNodeCount()
@@ -136,6 +121,6 @@ func ToggleClusterModule(module string, enabled bool) (ClusterModulesState, int,
 		return BuildClusterModulesState(), http.StatusOK, nil
 
 	default:
-		return BuildClusterModulesState(), http.StatusBadRequest, fmt.Errorf("unknown module %q (valid: secrets, compliance_pack, ha)", module)
+		return BuildClusterModulesState(), http.StatusBadRequest, fmt.Errorf("unknown module %q (valid: secrets, ha)", module)
 	}
 }

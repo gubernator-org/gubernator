@@ -277,7 +277,7 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                       _buildAdaptiveTabPill('Rollout', 'rollout', Icons.swap_horiz, const Color(0xFF10B981), val.text.contains('gbnt.deploy.'), theme, isDark),
                       _buildAdaptiveTabPill('Git Volumes', 'gitvol', Icons.cloud_sync, const Color(0xFF3B82F6), val.text.contains('gbnt.git.'), theme, isDark),
                       if (widget.state.modules.secretsEnabled)
-                        _buildAdaptiveTabPill('Secrets', 'secrets', Icons.enhanced_encryption, const Color(0xFF10B981), val.text.contains('gbnt.secret') || val.text.contains(r'${secret:'), theme, isDark),
+                        _buildAdaptiveTabPill('vault-secrets', 'secrets', Icons.enhanced_encryption, const Color(0xFF10B981), val.text.contains('gbnt.secret') || val.text.contains(r'${secret:'), theme, isDark),
                       _buildAdaptiveTabPill('Templates', 'templates', Icons.dashboard_customize, const Color(0xFFEAB308), false, theme, isDark),
                     ],
                   ),

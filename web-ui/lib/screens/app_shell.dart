@@ -702,7 +702,7 @@ class _AppShellState extends State<AppShell> {
                 const SidebarSubItem(
                   subIndex: 7,
                   icon: Icons.enhanced_encryption_outlined,
-                  label: 'Praetorian Secrets',
+                  label: 'vault-secrets',
                 ),
             ],
           ),
@@ -764,7 +764,6 @@ class _AppShellState extends State<AppShell> {
           onViewCenturions: () => _selectDestination(1),
           onViewTasks: () => _selectDestination(3),
           onOpenSecrets: () => _selectDestination(15, subIndex: 7),
-          onOpenCompliance: () => _selectDestination(15, subIndex: 4),
           onOpenHA: () => _selectDestination(1),
           onViewStackContainers: (stackName) {
             final owningSection = _sectionIdForIndex(3);

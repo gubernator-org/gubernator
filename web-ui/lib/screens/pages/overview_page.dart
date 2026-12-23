@@ -14,7 +14,6 @@ class OverviewPage extends StatelessWidget {
   final VoidCallback onViewTasks;
   final ValueChanged<String>? onViewStackContainers;
   final VoidCallback? onOpenSecrets;
-  final VoidCallback? onOpenCompliance;
   final VoidCallback? onOpenHA;
 
   const OverviewPage({
@@ -26,7 +25,6 @@ class OverviewPage extends StatelessWidget {
     required this.onViewTasks,
     this.onViewStackContainers,
     this.onOpenSecrets,
-    this.onOpenCompliance,
     this.onOpenHA,
   });
 
@@ -56,7 +54,6 @@ class OverviewPage extends StatelessWidget {
               state: state,
               onRefresh: onRefresh,
               onOpenSecrets: onOpenSecrets,
-              onOpenCompliance: onOpenCompliance,
               onOpenHA: onOpenHA,
             ),
             const SizedBox(height: 20),

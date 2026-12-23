@@ -114,3 +114,73 @@ func SecretsVaultTokenHandler(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"token": tok})
 }
+
+// SecretRevealHandler returns the decrypted value of a secret by ID or name.
+func SecretRevealHandler(c *gin.Context) {
+	sec, val, err := secrets.RevealSecret(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": sec.ID, "name": sec.Name, "value": val, "version": sec.Version})
+}
+
+// SecretsVaultRotateTokenHandler rotates the OpenBao root token and restarts the container if active.
+func SecretsVaultRotateTokenHandler(c *gin.Context) {
+	tok, err := secrets.RotateVaultRootToken()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token": tok})
+}
+
+// SecretsVaultImportHandler imports secrets directly from OpenBao KV v2 into SQLite.
+func SecretsVaultImportHandler(c *gin.Context) {
+	count, err := secrets.ImportAllFromOpenBao()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"imported": count})
+}
+
+// SecretsTokenListHandler lists stored OpenBao access token metadata.
+func SecretsTokenListHandler(c *gin.Context) {
+	list, err := secrets.ListVaultAccessTokens()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"tokens": list})
+}
+
+// SecretsTokenCreateHandler creates a new scoped OpenBao access token.
+func SecretsTokenCreateHandler(c *gin.Context) {
+	var req struct {
+		Name   string `json:"name" binding:"required"`
+		Scope  string `json:"scope"`
+		Policy string `json:"policy"`
+		TTL    string `json:"ttl"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	row, plain, err := secrets.CreateVaultAccessToken(req.Name, req.Scope, req.Policy, req.TTL, "api")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token_meta": row, "token": plain})
+}
+
+// SecretsTokenRevokeHandler revokes and deletes a scoped OpenBao access token.
+func SecretsTokenRevokeHandler(c *gin.Context) {
+	id := c.Param("id")
+	if err := secrets.RevokeVaultAccessToken(id); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"revoked": id})
+}
