@@ -1561,4 +1561,176 @@ class ComposeSmartMerger {
       message: 'Set "${srv.name}" runtime: $norm',
     );
   }
+
+  /// Checks whether the target service binds any static host port (e.g. "8080:80").
+  static bool hasStaticHostPort(String yaml, {String? targetServiceName}) {
+    final lines = yaml.split('\n');
+    final services = _findAllServices(lines);
+    if (services.isEmpty) return false;
+    final srv = services.firstWhere(
+      (s) => s.name == targetServiceName,
+      orElse: () => services.first,
+    );
+    bool inPorts = false;
+    for (int i = srv.startLine + 1; i <= srv.endLine; i++) {
+      final trimmed = lines[i].trim();
+      if (trimmed == 'ports:') {
+        inPorts = true;
+        continue;
+      }
+      if (inPorts) {
+        if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+        if (!trimmed.startsWith('-')) {
+          inPorts = false;
+          continue;
+        }
+        final val = trimmed.substring(1).trim().replaceAll('"', '').replaceAll("'", '');
+        if (val.contains(':')) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Removes static host port bindings from the target service and injects `gbnt.caddy.port=<internalPort>`.
+  static MergeResult convertStaticPortToCaddyInternal(
+    String yaml,
+    int cursorOffset, {
+    String? targetServiceName,
+  }) {
+    final lines = yaml.split('\n');
+    final services = _findAllServices(lines);
+    if (services.isEmpty) {
+      return MergeResult(newYaml: yaml, action: MergeActionType.alreadyExists, message: 'No services found.');
+    }
+    final srv = services.firstWhere(
+      (s) => s.name == targetServiceName,
+      orElse: () => services.first,
+    );
+    String internalPort = '80';
+    int portsStart = -1;
+    int portsEnd = -1;
+    for (int i = srv.startLine + 1; i <= srv.endLine; i++) {
+      final trimmed = lines[i].trim();
+      if (trimmed == 'ports:') {
+        portsStart = i;
+        portsEnd = i;
+        continue;
+      }
+      if (portsStart != -1) {
+        if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+        if (!trimmed.startsWith('-')) break;
+        final val = trimmed.substring(1).trim().replaceAll('"', '').replaceAll("'", '').split('/').first;
+        final parts = val.split(':');
+        if (parts.length >= 2) {
+          internalPort = parts.last.trim();
+        }
+        portsEnd = i;
+      }
+    }
+    if (portsStart == -1) {
+      return MergeResult(newYaml: yaml, action: MergeActionType.alreadyExists, message: 'No static ports found.');
+    }
+    lines.removeRange(portsStart, portsEnd + 1);
+    return mergeLabels(
+      lines.join('\n'),
+      cursorOffset,
+      [MapEntry('gbnt.caddy.port', internalPort)],
+      targetServiceName: srv.name,
+    );
+  }
+
+  /// Injects or updates Zero-Downtime rollout labels (gbnt.deploy.*) idempotently.
+  static MergeResult mergeDeployStrategy(
+    String yaml,
+    int cursorOffset, {
+    required String strategy,
+    String healthUri = '',
+    String healthTimeout = '30s',
+    String healthRetries = '5',
+    String drainGrace = '10s',
+    bool keepStandby = true,
+    bool autoPromote = true,
+    String batchSize = '1',
+    String maxSurge = '1',
+    String delay = '5s',
+    String failureAction = 'rollback',
+    String? targetServiceName,
+  }) {
+    final labels = <String, String>{
+      'gbnt.deploy.strategy': strategy,
+      'gbnt.deploy.drain_grace': drainGrace,
+      'gbnt.deploy.keep_standby': keepStandby.toString(),
+      'gbnt.deploy.auto_promote': autoPromote.toString(),
+    };
+    if (healthUri.trim().isNotEmpty) {
+      labels['gbnt.deploy.health_uri'] = healthUri.trim();
+    }
+    if (healthTimeout.trim().isNotEmpty) {
+      labels['gbnt.deploy.health_timeout'] = healthTimeout.trim();
+    }
+    if (healthRetries.trim().isNotEmpty) {
+      labels['gbnt.deploy.health_retries'] = healthRetries.trim();
+    }
+    if (strategy == 'rolling') {
+      labels['gbnt.deploy.batch_size'] = batchSize;
+      labels['gbnt.deploy.max_surge'] = maxSurge;
+      labels['gbnt.deploy.delay'] = delay;
+      labels['gbnt.deploy.failure_action'] = failureAction;
+    }
+    return mergeLabels(yaml, cursorOffset, labels.entries.toList(), targetServiceName: targetServiceName);
+  }
+
+  /// Atomically injects a volume bind mount AND matching gbnt.git.* labels.
+  /// Automatically uses indexed gbnt.git.N.* prefix if a different repo already exists on the service.
+  static MergeResult mergeGitVolume(
+    String yaml,
+    int cursorOffset, {
+    required String repo,
+    required String branch,
+    required String hostPath,
+    required String containerPath,
+    bool readOnly = true,
+    String subpath = '',
+    String authAlias = '',
+    String strategy = 'release-dir',
+    String syncMode = 'on-deploy',
+    String interval = '5m',
+    String postReload = '',
+    String? targetServiceName,
+  }) {
+    final hasSimple = yaml.contains('gbnt.git.repo=') || yaml.contains('gbnt.git.repo:');
+    String prefix = 'gbnt.git.';
+    if (hasSimple && !yaml.contains(repo)) {
+      int idx = 0;
+      while (yaml.contains('gbnt.git.$idx.repo')) {
+        idx++;
+      }
+      prefix = 'gbnt.git.$idx.';
+    }
+
+    final mountSpec = readOnly ? '$hostPath:$containerPath:ro' : '$hostPath:$containerPath';
+    final afterVol = mergeVolumeMount(yaml, cursorOffset, mountSpec, targetServiceName: targetServiceName);
+
+    final labels = <String, String>{
+      '${prefix}repo': repo.trim(),
+      '${prefix}branch': branch.trim().isEmpty ? 'main' : branch.trim(),
+      '${prefix}path': hostPath.trim(),
+      '${prefix}strategy': strategy,
+      '${prefix}sync': syncMode,
+    };
+    if (subpath.trim().isNotEmpty) {
+      labels['${prefix}subpath'] = subpath.trim();
+    }
+    if (authAlias.trim().isNotEmpty) {
+      labels['${prefix}auth'] = authAlias.trim();
+    }
+    if (syncMode == 'poll') {
+      labels['${prefix}interval'] = interval.trim().isEmpty ? '5m' : interval.trim();
+    }
+    if (postReload.trim().isNotEmpty) {
+      labels['${prefix}post_reload'] = postReload.trim();
+    }
+
+    return mergeLabels(afterVol.newYaml, cursorOffset, labels.entries.toList(), targetServiceName: targetServiceName);
+  }
 }

@@ -36,8 +36,68 @@ type ContainerConfig struct {
 	CpuLimit          string   // e.g. "1.5"
 	MemoryLimit       string   // e.g. "512M", "2G"
 	MemoryReservation string   // e.g. "128M"
-	ServiceName       string   // sanitized service name for gbnt-net DNS aliases (e.g. "db")
-	StackName         string   // sanitized stack name for gbnt-net DNS aliases (e.g. "wordpress-demo")
+	ServiceName       string            // sanitized service name for gbnt-net DNS aliases (e.g. "db")
+	StackName         string            // sanitized stack name for gbnt-net DNS aliases (e.g. "wordpress-demo")
+	Slot              string            // optional deployment slot ("blue" / "green")
+	Revision          int               // optional stack revision number
+	IsolateDNS        bool                  // when true, register only slot-scoped DNS aliases (prevents traffic leak during verifying/preview)
+	VolumeOverrides   map[string]string     // optional hostPath -> immutable releaseDir overrides for Git release-dir mounts
+	Healthcheck       *db.HealthcheckConfig // optional standard Docker Compose healthcheck
+}
+
+// HealthcheckArgs translates a Compose HealthcheckConfig into docker run CLI flags.
+func HealthcheckArgs(hc *db.HealthcheckConfig) []string {
+	if hc == nil {
+		return nil
+	}
+	if hc.Disable || (len(hc.Test) > 0 && strings.EqualFold(strings.TrimSpace(hc.Test[0]), "NONE")) {
+		return []string{"--no-healthcheck"}
+	}
+	if len(hc.Test) == 0 {
+		return nil
+	}
+
+	var healthCmd string
+	head := strings.ToUpper(strings.TrimSpace(hc.Test[0]))
+	switch head {
+	case "CMD-SHELL":
+		if len(hc.Test) > 1 {
+			healthCmd = strings.Join(hc.Test[1:], " ")
+		}
+	case "CMD":
+		if len(hc.Test) > 1 {
+			quoted := make([]string, 0, len(hc.Test)-1)
+			for _, tok := range hc.Test[1:] {
+				if strings.ContainsAny(tok, " \t\n\"'") {
+					escaped := strings.ReplaceAll(tok, "'", "'\\''")
+					quoted = append(quoted, "'"+escaped+"'")
+				} else {
+					quoted = append(quoted, tok)
+				}
+			}
+			healthCmd = strings.Join(quoted, " ")
+		}
+	default:
+		healthCmd = strings.Join(hc.Test, " ")
+	}
+	if strings.TrimSpace(healthCmd) == "" {
+		return nil
+	}
+
+	args := []string{"--health-cmd", healthCmd}
+	if strings.TrimSpace(hc.Interval) != "" {
+		args = append(args, "--health-interval", strings.TrimSpace(hc.Interval))
+	}
+	if strings.TrimSpace(hc.Timeout) != "" {
+		args = append(args, "--health-timeout", strings.TrimSpace(hc.Timeout))
+	}
+	if strings.TrimSpace(hc.StartPeriod) != "" {
+		args = append(args, "--health-start-period", strings.TrimSpace(hc.StartPeriod))
+	}
+	if hc.Retries > 0 {
+		args = append(args, "--health-retries", fmt.Sprintf("%d", hc.Retries))
+	}
+	return args
 }
 
 // PullImage pulls a Docker image from a registry.
@@ -86,20 +146,42 @@ func StartContainer(cfg ContainerConfig) (containerName, ip string, err error) {
 		"--network", coredns.NetworkName,
 		"-l", "gbnt.task.id=" + cfg.TaskID,
 	}
+	if cfg.Revision > 0 {
+		args = append(args, "-l", fmt.Sprintf("gbnt.stack.revision=%d", cfg.Revision))
+	}
+	if cfg.Slot != "" {
+		args = append(args, "-l", "gbnt.stack.slot="+cfg.Slot)
+	}
 
-	// Register Docker embedded DNS aliases on gbnt-net for instant inter-container resolution
+	// Register Docker embedded DNS aliases on gbnt-net for instant inter-container resolution.
+	// When IsolateDNS is true (verifying/preview), attach ONLY slot-scoped aliases so production traffic never hits unverified containers.
 	if cfg.ServiceName != "" {
-		args = append(args,
-			"--network-alias", cfg.ServiceName,
-			"--network-alias", cfg.ServiceName+".gbnt",
-			"--network-alias", cfg.ServiceName+".gbnt.local",
-		)
-		if cfg.StackName != "" {
+		if cfg.IsolateDNS && cfg.Slot != "" {
+			scoped := fmt.Sprintf("%s-%s", cfg.ServiceName, cfg.Slot)
 			args = append(args,
-				"--network-alias", fmt.Sprintf("%s.%s", cfg.ServiceName, cfg.StackName),
-				"--network-alias", fmt.Sprintf("%s.%s.gbnt", cfg.ServiceName, cfg.StackName),
-				"--network-alias", fmt.Sprintf("%s.%s.gbnt.local", cfg.ServiceName, cfg.StackName),
+				"--network-alias", scoped,
+				"--network-alias", scoped+".gbnt",
+				"--network-alias", scoped+".gbnt.local",
 			)
+			if cfg.StackName != "" {
+				args = append(args,
+					"--network-alias", fmt.Sprintf("%s.%s", scoped, cfg.StackName),
+					"--network-alias", fmt.Sprintf("%s.%s.gbnt.local", scoped, cfg.StackName),
+				)
+			}
+		} else {
+			args = append(args,
+				"--network-alias", cfg.ServiceName,
+				"--network-alias", cfg.ServiceName+".gbnt",
+				"--network-alias", cfg.ServiceName+".gbnt.local",
+			)
+			if cfg.StackName != "" {
+				args = append(args,
+					"--network-alias", fmt.Sprintf("%s.%s", cfg.ServiceName, cfg.StackName),
+					"--network-alias", fmt.Sprintf("%s.%s.gbnt", cfg.ServiceName, cfg.StackName),
+					"--network-alias", fmt.Sprintf("%s.%s.gbnt.local", cfg.ServiceName, cfg.StackName),
+				)
+			}
 		}
 	}
 
@@ -124,10 +206,16 @@ func StartContainer(cfg ContainerConfig) (containerName, ip string, err error) {
 		args = append(args, "-e", e)
 	}
 
-	// Volume mounts: -v host:container
+	// Volume mounts: -v host:container (applying any immutable Git release-dir overrides)
 	for _, v := range cfg.Volumes {
 		parts := strings.Split(v, ":")
 		if len(parts) > 0 && strings.HasPrefix(parts[0], "/") {
+			if cfg.VolumeOverrides != nil {
+				if override, ok := cfg.VolumeOverrides[filepath.Clean(parts[0])]; ok && override != "" {
+					parts[0] = override
+					v = strings.Join(parts, ":")
+				}
+			}
 			// Ensure host directory exists with 0777 permissions before container start
 			// so non-root containers (like Gitea, Woodpecker, Postgres, Redis) can write to it
 			_ = os.MkdirAll(parts[0], 0777)
@@ -165,6 +253,10 @@ func StartContainer(cfg ContainerConfig) (containerName, ip string, err error) {
 			args = append(args, "--dns", dnsIP)
 		}
 		args = append(args, "--dns", "8.8.8.8", "--dns-search", "gbnt.local")
+	}
+
+	if hcArgs := HealthcheckArgs(cfg.Healthcheck); len(hcArgs) > 0 {
+		args = append(args, hcArgs...)
 	}
 
 	args = append(args, cfg.Image)

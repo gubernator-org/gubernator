@@ -1,6 +1,6 @@
 # Gubernator v5.0.0 — Especificación Dual-Runtime: Docker + Unikernels + Stacks Híbridos (`SPEC-unikernel.md`)
 
-> **Versión:** `v5.0.0` (Fases 1, 2 y 3 implementadas; Fases 4 y 5 en hoja de ruta)  
+> **Versión:** `v5.0.0` (Fases 1 a 5 y mejoras v5.1.0 implementadas)  
 > **Motores soportados simultáneamente:** **Docker Engine** (`runc`) + **Unikraft (`kraft` / KraftKit sobre QEMU-KVM / Firecracker)**  
 > **Modos de Stack Compose:** `docker` (puro), `unikernel` (puro) y `hybrid` (mixto Docker + Unikernel en un mismo `docker-compose.yml`)
 

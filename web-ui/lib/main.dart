@@ -80,57 +80,6 @@ void main() {
       return getOrCreateIframe('scope-iframe', () => 'http://$host:4040/');
     },
   );
-  // Register the iframe view factories for OpenSearch Dashboards
-  ui_web.platformViewRegistry.registerViewFactory(
-    'opensearch-iframe',
-    (int viewId) {
-      final host = html.window.location.hostname ?? 'localhost';
-      return getOrCreateIframe(
-        'opensearch-iframe',
-        () => 'http://$host:5601/app/dashboards#/view/gubernator-cluster-logs',
-      );
-    },
-  );
-  ui_web.platformViewRegistry.registerViewFactory(
-    'opensearch-siem-iframe',
-    (int viewId) {
-      final host = html.window.location.hostname ?? 'localhost';
-      return getOrCreateIframe(
-        'opensearch-siem-iframe',
-        () => 'http://$host:5601/app/dashboards#/view/gubernator-siem-audit',
-      );
-    },
-  );
-  ui_web.platformViewRegistry.registerViewFactory(
-    'opensearch-discover-iframe',
-    (int viewId) {
-      final host = html.window.location.hostname ?? 'localhost';
-      return getOrCreateIframe(
-        'opensearch-discover-iframe',
-        () => 'http://$host:5601/app/discover#/view/gubernator-all-logs?_g=(filters:!(),refreshInterval:(pause:!t,value:0),time:(from:now-24h,to:now))',
-      );
-    },
-  );
-  ui_web.platformViewRegistry.registerViewFactory(
-    'opensearch-discover-errors-iframe',
-    (int viewId) {
-      final host = html.window.location.hostname ?? 'localhost';
-      return getOrCreateIframe(
-        'opensearch-discover-errors-iframe',
-        () => 'http://$host:5601/app/discover#/view/gubernator-error-logs?_g=(filters:!(),refreshInterval:(pause:!t,value:0),time:(from:now-24h,to:now))',
-      );
-    },
-  );
-  ui_web.platformViewRegistry.registerViewFactory(
-    'opensearch-traces-iframe',
-    (int viewId) {
-      final host = html.window.location.hostname ?? 'localhost';
-      return getOrCreateIframe(
-        'opensearch-traces-iframe',
-        () => 'http://$host:5601/app/observability-dashboards#/trace_analytics/traces',
-      );
-    },
-  );
   runApp(const GubernatorApp());
 }
 

@@ -166,3 +166,42 @@ func TestReconcileSingleStackConcurrentCallsDoNotOverschedule(t *testing.T) {
 		t.Errorf("expected exactly 3 active tasks, got %d", active)
 	}
 }
+
+func TestReconcileSkipsActiveRolloutAndPreservesStandby(t *testing.T) {
+	initReconcilerTestDB(t)
+	seedWorkers(t, "w1")
+
+	// 1. Active rollout stack is skipped and its containers marked valid
+	rolloutStack := db.Stack{ID: "stack-ro", Name: "ro", NodeID: "w1", RolloutStatus: "verifying"}
+	db.DB.Create(&rolloutStack)
+	roSvc := db.Service{ID: "svc-ro", StackID: rolloutStack.ID, Name: "web", Image: "nginx", DesiredReplicas: 1}
+	db.DB.Create(&roSvc)
+	db.DB.Create(&db.Task{ID: "t-ro-1", ServiceID: roSvc.ID, NodeID: "w1", Status: "running", Slot: "blue", TrafficState: db.TrafficServing, ContainerName: "gbnt-t-ro-1"})
+	db.DB.Create(&db.Task{ID: "t-ro-2", ServiceID: roSvc.ID, NodeID: "w1", Status: "running", Slot: "green", TrafficState: db.TrafficVerifying, ContainerName: "gbnt-t-ro-2"})
+
+	valid := map[string]bool{}
+	pruned, rescheduled := reconcileStackInternal(&rolloutStack, valid)
+	if pruned != 0 || rescheduled != 0 {
+		t.Fatalf("expected active rollout stack skipped, got pruned=%d rescheduled=%d", pruned, rescheduled)
+	}
+	if !valid["gbnt-t-ro-1"] || !valid["gbnt-t-ro-2"] {
+		t.Fatalf("expected both slot containers preserved in validContainerNames, got %v", valid)
+	}
+
+	// 2. Idle stack preserves warm standby task without pruning it as excess replica
+	idleStack := db.Stack{ID: "stack-sb", Name: "sb", NodeID: "w1", RolloutStatus: "idle"}
+	db.DB.Create(&idleStack)
+	sbSvc := db.Service{ID: "svc-sb", StackID: idleStack.ID, Name: "web", Image: "nginx", DesiredReplicas: 1}
+	db.DB.Create(&sbSvc)
+	db.DB.Create(&db.Task{ID: "t-sb-live", ServiceID: sbSvc.ID, NodeID: "w1", Status: "running", Slot: "green", TrafficState: db.TrafficServing, ContainerName: "gbnt-t-sb-live"})
+	db.DB.Create(&db.Task{ID: "t-sb-warm", ServiceID: sbSvc.ID, NodeID: "w1", Status: "running", Slot: "blue", TrafficState: db.TrafficStandby, ContainerName: "gbnt-t-sb-warm"})
+
+	valid2 := map[string]bool{}
+	pruned2, rescheduled2 := reconcileStackInternal(&idleStack, valid2)
+	if pruned2 != 0 || rescheduled2 != 0 {
+		t.Fatalf("expected standby task preserved, got pruned=%d rescheduled=%d", pruned2, rescheduled2)
+	}
+	if !valid2["gbnt-t-sb-live"] || !valid2["gbnt-t-sb-warm"] {
+		t.Fatalf("expected both live and standby containers valid, got %v", valid2)
+	}
+}

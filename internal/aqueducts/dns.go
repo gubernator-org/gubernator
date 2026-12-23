@@ -10,7 +10,15 @@ import (
 
 	"github.com/gubernator-org/gubernator/internal/coredns"
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/secrets"
 )
+
+func init() {
+	secrets.OnVaultTopologyChangedHook = func() {
+		GenerateHostsFile()
+		GenerateCaddyfile()
+	}
+}
 
 // aqueductMutex protects concurrent access to file generation and database queries
 var aqueductMutex sync.Mutex
@@ -103,8 +111,8 @@ func GenerateHostsFile() {
 	defer aqueductMutex.Unlock()
 
 	var tasks []db.Task
-	// Only fetch tasks that have an IP
-	if err := db.DB.Where("status = ? AND container_ip != ?", "running", "").Find(&tasks).Error; err != nil {
+	// Only fetch serving tasks that have an IP (excludes verifying/draining/standby tasks)
+	if err := db.DB.Where("status = ? AND container_ip != ? AND (traffic_state = '' OR traffic_state = ?)", "running", "", db.TrafficServing).Find(&tasks).Error; err != nil {
 		slog.Error("failed to fetch tasks for DNS generation", "err", err)
 		return
 	}
@@ -148,7 +156,26 @@ func GenerateHostsFile() {
 			ingressServiceIDs[svc.ID] = true
 
 			var svcTasks []db.Task
-			_ = db.DB.Where("service_id = ? AND status = ?", svc.ID, "running").Find(&svcTasks)
+			_ = db.DB.Where("service_id = ? AND status = ? AND (traffic_state = '' OR traffic_state = ?)", svc.ID, "running", db.TrafficServing).Find(&svcTasks)
+
+			// Also publish preview host A records (<slot>.<ingressHost>) for awaiting_promotion Blue-Green previews
+			var previewTasks []db.Task
+			_ = db.DB.Where("service_id = ? AND status = ? AND traffic_state = ?", svc.ID, "running", db.TrafficPreview).Find(&previewTasks)
+			for _, pt := range previewTasks {
+				if pt.Slot == "" {
+					continue
+				}
+				pip := hostIP
+				if pt.NodeID != "node-local-manager" && pt.NodeID != "" && !strings.Contains(strings.ToLower(pt.NodeID), "manager") {
+					var pnode db.Node
+					if err := db.DB.First(&pnode, "id = ?", pt.NodeID).Error; err == nil && pnode.IP != "" && net.ParseIP(pnode.IP) != nil {
+						pip = pnode.IP
+					}
+				}
+				for _, h := range ingressHosts {
+					addRecord(pip, fmt.Sprintf("%s.%s", pt.Slot, h))
+				}
+			}
 
 			var nodeIPOrder []string
 			nodeIPSeen := make(map[string]bool)
@@ -268,6 +295,18 @@ func GenerateHostsFile() {
 			if clusterDomain != "gbnt" {
 				addInternalRecord(nodeIP, fmt.Sprintf("%s.%s.gbnt", cleanNode, cleanSvc))
 			}
+		}
+	}
+
+	// Publish Praetorian Guard (OpenBao) DNS aliases when the Secrets module is enabled and running
+	if db.IsModuleSecretsEnabled() && secrets.IsVaultRunning() {
+		clusterDomain := db.GetClusterDomain()
+		content += "\n# The Praetorian Guard (OpenBao Secrets Vault)\n"
+		addRecord(hostIP, fmt.Sprintf("vault.%s", clusterDomain))
+		addRecord(hostIP, fmt.Sprintf("secrets.%s", clusterDomain))
+		if clusterDomain != "gbnt" {
+			addRecord(hostIP, "vault.gbnt")
+			addRecord(hostIP, "secrets.gbnt")
 		}
 	}
 

@@ -600,4 +600,26 @@ services:
     volumes:
       - /var/contenedores/shop-pg:/var/lib/postgresql/data
 ''',
+    'Zero-Downtime Blue-Green + Git Volume': '''name: zero-downtime-web
+
+services:
+  web:
+    image: nginx:alpine
+    volumes:
+      - /var/contenedores/zero-downtime-web/www:/usr/share/nginx/html:ro
+    labels:
+      - "ingress.host=app.gbnt.local"
+      - "gbnt.caddy.port=80"
+      - "gbnt.deploy.strategy=blue-green"
+      - "gbnt.deploy.health_uri=/"
+      - "gbnt.deploy.health_timeout=30s"
+      - "gbnt.deploy.drain_grace=10s"
+      - "gbnt.deploy.keep_standby=true"
+      - "gbnt.deploy.auto_promote=true"
+      - "gbnt.git.repo=https://github.com/org/my-static-site.git"
+      - "gbnt.git.branch=main"
+      - "gbnt.git.path=/var/contenedores/zero-downtime-web/www"
+      - "gbnt.git.strategy=release-dir"
+      - "gbnt.git.sync=on-deploy"
+''',
 };

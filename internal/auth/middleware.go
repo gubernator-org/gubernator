@@ -174,10 +174,16 @@ func OWASPSecureHeadersMiddleware(isWebUI bool) gin.HandlerFunc {
 }
 
 // MaxBodySizeMiddleware caps request body size to mitigate OWASP API4:2023 DoS attacks.
+// Upload endpoints (/images/upload, /backups/upload) are granted a higher 4 GiB streaming limit.
 func MaxBodySizeMiddleware(maxBytes int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Body != nil && maxBytes > 0 {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		limit := maxBytes
+		p := c.Request.URL.Path
+		if len(p) >= 7 && (p == "/v1/images/upload" || p == "/api/images/upload" || p == "/api/backups/upload" || p == "/v1/backups/upload") {
+			limit = 4 << 30 // 4 GiB for streamed image/backup archive uploads
+		}
+		if c.Request.Body != nil && limit > 0 {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		}
 		c.Next()
 	}

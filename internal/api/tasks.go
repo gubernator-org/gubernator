@@ -10,6 +10,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/monitor"
+	"github.com/gubernator-org/gubernator/internal/rollout"
 )
 
 // TaskResponse represents the payload sent back to a worker
@@ -18,17 +19,19 @@ type TaskResponse struct {
 }
 
 type TaskWithImage struct {
-	Task            db.Task             `json:"task"`
-	Runtime         string              `json:"runtime"`
-	Image           string              `json:"image"`
-	Ports           []string            `json:"ports"`
-	Env             []string            `json:"env"`
-	Volumes         []string            `json:"volumes"`
-	DNS             []string            `json:"dns"`
-	DnsSearch       []string            `json:"dns_search"`
-	Command         string              `json:"command"`
-	Constraints     []string            `json:"constraints"`
-	UnikernelConfig *db.UnikernelConfig `json:"unikernel_config,omitempty"`
+	Task            db.Task               `json:"task"`
+	Runtime         string                `json:"runtime"`
+	Image           string                `json:"image"`
+	Ports           []string              `json:"ports"`
+	Env             []string              `json:"env"`
+	Volumes         []string              `json:"volumes"`
+	VolumeOverrides map[string]string     `json:"volume_overrides,omitempty"`
+	DNS             []string              `json:"dns"`
+	DnsSearch       []string              `json:"dns_search"`
+	Command         string                `json:"command"`
+	Constraints     []string              `json:"constraints"`
+	UnikernelConfig *db.UnikernelConfig   `json:"unikernel_config,omitempty"`
+	Healthcheck     *db.HealthcheckConfig `json:"healthcheck,omitempty"`
 }
 
 // NodeTasksHandler Get assigned tasks for a node.
@@ -66,6 +69,10 @@ func NodeTasksHandler(c *gin.Context) {
 	for _, t := range tasks {
 		var svc db.Service
 		db.DB.First(&svc, "id = ?", t.ServiceID)
+		if ov, ok := rollout.GetTaskServiceOverride(t.ID); ok && ov != nil {
+			svc = *ov
+		}
+		volOverrides := rollout.GetTaskVolumeOverrides(t.ID)
 
 		env := append([]string{}, svc.Env...)
 		hasEnv := func(prefix string) bool {
@@ -107,11 +114,13 @@ func NodeTasksHandler(c *gin.Context) {
 			Ports:           svc.Ports,
 			Env:             env,
 			Volumes:         svc.Volumes,
+			VolumeOverrides: volOverrides,
 			DNS:             svc.DNS,
 			DnsSearch:       svc.DnsSearch,
 			Command:         svc.Command,
 			Constraints:     svc.Constraints,
 			UnikernelConfig: svc.UnikernelConfig,
+			Healthcheck:     svc.Healthcheck,
 		})
 	}
 

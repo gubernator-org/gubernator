@@ -44,6 +44,36 @@ class ComposeAutocomplete {
       snippet: '    dns:\n      - 192.168.252.39\n      - 8.8.8.8\n      - 1.1.1.1\n',
     ),
 
+    // The Praetorian Guard (Secrets & OpenBao — shown only when Secrets module is ON)
+    ComposeSnippet(
+      label: r'${secret:NAME}',
+      category: 'Secrets',
+      description: 'Inject encrypted secret placeholder into an environment variable',
+      icon: Icons.enhanced_encryption,
+      snippet: '    environment:\n      - DB_PASSWORD=\${secret:DB_PASSWORD}\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.secret.<ENV>',
+      category: 'Secrets',
+      description: 'Map a Praetorian/OpenBao secret to a container environment variable',
+      icon: Icons.vpn_key,
+      snippet: '        - "gbnt.secret.DB_PASSWORD=DB_PASSWORD"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.secrets',
+      category: 'Secrets',
+      description: 'Batch-inject multiple Praetorian secrets by name',
+      icon: Icons.playlist_add,
+      snippet: '        - "gbnt.secrets=DB_PASSWORD,API_KEY"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.secret.vault_addr',
+      category: 'Secrets',
+      description: 'Inject VAULT_ADDR and BAO_ADDR pointing to OpenBao internal DNS',
+      icon: Icons.dns,
+      snippet: '        - "gbnt.secret.vault_addr=true"\n',
+    ),
+
     // Caddy Ingress
     ComposeSnippet(
       label: 'ingress.host',
@@ -192,6 +222,50 @@ class ComposeAutocomplete {
       description: 'Enable GPU utilization autoscaling across GPU-enabled Centurions',
       icon: Icons.developer_board,
       snippet: '        - "gbnt.autoscaling.enable=true"\n        - "gbnt.autoscaling.metric=gpu"\n        - "gbnt.autoscaling.scope=cluster"\n        - "gbnt.autoscaling.target=80"\n        - "gbnt.autoscaling.min=1"\n        - "gbnt.autoscaling.max=5"\n        - "gbnt.autoscaling.cooldown=60s"\n',
+    ),
+    // Zero-Downtime Rollout (Blue-Green / Rolling)
+    ComposeSnippet(
+      label: 'gbnt.deploy.blue-green',
+      category: 'Rollout',
+      description: 'Zero-Downtime Blue-Green rollout with warm standby for instant rollback',
+      icon: Icons.swap_horiz,
+      snippet: '        - "gbnt.deploy.strategy=blue-green"\n        - "gbnt.deploy.health_uri=/health"\n        - "gbnt.deploy.health_timeout=30s"\n        - "gbnt.deploy.drain_grace=10s"\n        - "gbnt.deploy.keep_standby=true"\n        - "gbnt.deploy.auto_promote=true"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.deploy.preview',
+      category: 'Rollout',
+      description: 'Blue-Green with Preview URL (<slot>.<host>) and manual promotion gate',
+      icon: Icons.preview,
+      snippet: '        - "gbnt.deploy.strategy=blue-green"\n        - "gbnt.deploy.auto_promote=false"\n        - "gbnt.deploy.keep_standby=true"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.deploy.rolling',
+      category: 'Rollout',
+      description: 'Rolling wave update with automatic rollback on failure',
+      icon: Icons.autorenew,
+      snippet: '        - "gbnt.deploy.strategy=rolling"\n        - "gbnt.deploy.batch_size=1"\n        - "gbnt.deploy.max_surge=1"\n        - "gbnt.deploy.delay=5s"\n        - "gbnt.deploy.failure_action=rollback"\n',
+    ),
+    // Git-Backed Volumes
+    ComposeSnippet(
+      label: 'gbnt.git.volume',
+      category: 'Git',
+      description: 'Sync a container volume from a Git repo (immutable release-dir for Blue-Green)',
+      icon: Icons.cloud_sync,
+      snippet: '        - "gbnt.git.repo=https://github.com/org/repo.git"\n        - "gbnt.git.branch=main"\n        - "gbnt.git.path=/var/contenedores/my-app/www"\n        - "gbnt.git.strategy=release-dir"\n        - "gbnt.git.sync=on-deploy"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.git.auth',
+      category: 'Git',
+      description: 'Reference an encrypted Git credential alias stored in Security -> Git Credentials',
+      icon: Icons.vpn_key,
+      snippet: '        - "gbnt.git.auth=github-prod"\n',
+    ),
+    ComposeSnippet(
+      label: 'gbnt.git.post_reload',
+      category: 'Git',
+      description: 'Reload command executed inside container after inplace Git sync',
+      icon: Icons.restart_alt,
+      snippet: '        - "gbnt.git.post_reload=nginx -s reload"\n',
     ),
     ComposeSnippet(
       label: 'gbnt.autoscaling.cpu',
@@ -422,11 +496,13 @@ class ComposeAutocomplete {
 class ComposeSuggestionBar extends StatefulWidget {
   final CodeController controller;
   final ValueChanged<String>? onSnippetInserted;
+  final bool secretsEnabled;
 
   const ComposeSuggestionBar({
     super.key,
     required this.controller,
     this.onSnippetInserted,
+    this.secretsEnabled = false,
   });
 
   @override
@@ -468,9 +544,13 @@ class _ComposeSuggestionBarState extends State<ComposeSuggestionBar> {
           }
         }
 
-        final filtered = query.isEmpty
+        final baseSnippets = widget.secretsEnabled
             ? ComposeAutocomplete.snippets
-            : ComposeAutocomplete.snippets.where((s) =>
+            : ComposeAutocomplete.snippets.where((s) => s.category != 'Secrets').toList();
+
+        final filtered = query.isEmpty
+            ? baseSnippets
+            : baseSnippets.where((s) =>
                 s.label.toLowerCase().contains(query) ||
                 s.category.toLowerCase().contains(query) ||
                 s.description.toLowerCase().contains(query)).toList();

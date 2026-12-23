@@ -124,3 +124,60 @@ func TestGenerateCaddyfile_MultiUpstreamLoadBalancing(t *testing.T) {
 		t.Errorf("Caddyfile missing health_timeout 1s")
 	}
 }
+
+func TestGenerateCaddyfile_TrafficStateIsolationAndPreviewURL(t *testing.T) {
+	caddyTestMutex.Lock()
+	defer caddyTestMutex.Unlock()
+
+	tmpDir, err := os.MkdirTemp("", "gbnt-caddy-bg-*")
+	if err != nil {
+		t.Fatalf("mkdirtemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	t.Setenv("HOME", tmpDir)
+
+	if err := db.Init(fmt.Sprintf("file:%s?mode=memory&cache=private", t.Name())); err != nil {
+		t.Fatalf("db.Init: %v", err)
+	}
+	if err := os.MkdirAll(caddy.LocalCaddyDir(), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	db.DB.Where("1 = 1").Delete(&db.Node{})
+	db.DB.Where("1 = 1").Delete(&db.Task{})
+	db.DB.Where("1 = 1").Delete(&db.Service{})
+	db.DB.Create(&db.Node{ID: "node-local-manager", IP: "127.0.0.1", Role: "manager", Status: "active"})
+	svc := db.Service{
+		ID:      "svc-bg",
+		StackID: "stk-bg",
+		Name:    "web",
+		Image:   "nginx:alpine",
+		Constraints: []string{
+			"ingress.host=shop.gbnt.local",
+			"gbnt.caddy.port=8080",
+		},
+	}
+	db.DB.Create(&svc)
+
+	db.DB.Create(&db.Task{ID: "t-blue", ServiceID: svc.ID, NodeID: "node-local-manager", Status: "running", Slot: "blue", TrafficState: db.TrafficServing, ContainerIP: "172.18.0.10"})
+	db.DB.Create(&db.Task{ID: "t-verifying", ServiceID: svc.ID, NodeID: "node-local-manager", Status: "running", Slot: "green", TrafficState: db.TrafficVerifying, ContainerIP: "172.18.0.11"})
+	db.DB.Create(&db.Task{ID: "t-standby", ServiceID: svc.ID, NodeID: "node-local-manager", Status: "running", Slot: "blue", TrafficState: db.TrafficStandby, ContainerIP: "172.18.0.12"})
+	db.DB.Create(&db.Task{ID: "t-preview", ServiceID: svc.ID, NodeID: "node-local-manager", Status: "running", Slot: "green", TrafficState: db.TrafficPreview, ContainerIP: "172.18.0.13"})
+
+	GenerateCaddyfile()
+	raw, err := os.ReadFile(caddy.CaddyfilePath())
+	if err != nil {
+		t.Fatalf("read Caddyfile: %v", err)
+	}
+	content := string(raw)
+
+	if !strings.Contains(content, "172.18.0.10:8080") {
+		t.Errorf("missing serving upstream 172.18.0.10:8080 in:\n%s", content)
+	}
+	if strings.Contains(content, "172.18.0.11:8080") || strings.Contains(content, "172.18.0.12:8080") {
+		t.Errorf("verifying/standby upstreams leaked into Caddyfile:\n%s", content)
+	}
+	if !strings.Contains(content, "green.shop.gbnt.local") || !strings.Contains(content, "172.18.0.13:8080") {
+		t.Errorf("missing preview route green.shop.gbnt.local -> 172.18.0.13:8080 in:\n%s", content)
+	}
+}

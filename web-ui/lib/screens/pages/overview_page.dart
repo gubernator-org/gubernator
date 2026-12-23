@@ -1,8 +1,8 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../../models/models.dart';
+import '../../widgets/cluster_modules_card.dart';
 import '../../widgets/common_widgets.dart';
-import '../../widgets/sre_profile_overview_card.dart';
 
 /// Overview page — shows stats row + stacks/nodes side by side (compact).
 class OverviewPage extends StatelessWidget {
@@ -13,6 +13,9 @@ class OverviewPage extends StatelessWidget {
   final VoidCallback onViewCenturions;
   final VoidCallback onViewTasks;
   final ValueChanged<String>? onViewStackContainers;
+  final VoidCallback? onOpenSecrets;
+  final VoidCallback? onOpenCompliance;
+  final VoidCallback? onOpenHA;
 
   const OverviewPage({
     super.key,
@@ -22,6 +25,9 @@ class OverviewPage extends StatelessWidget {
     required this.onViewCenturions,
     required this.onViewTasks,
     this.onViewStackContainers,
+    this.onOpenSecrets,
+    this.onOpenCompliance,
+    this.onOpenHA,
   });
 
   @override
@@ -45,8 +51,14 @@ class OverviewPage extends StatelessWidget {
             _buildStatsRow(theme, running, activeNodes),
             const SizedBox(height: 20),
 
-            // ─── SRE Observability Architecture Profile Card ───
-            SreProfileOverviewCard(onRefresh: onRefresh),
+            // ─── Optional Enterprise Cluster Modules ───────
+            ClusterModulesCard(
+              state: state,
+              onRefresh: onRefresh,
+              onOpenSecrets: onOpenSecrets,
+              onOpenCompliance: onOpenCompliance,
+              onOpenHA: onOpenHA,
+            ),
             const SizedBox(height: 20),
 
             // ─── Stacks + Nodes Overview ───────────────────

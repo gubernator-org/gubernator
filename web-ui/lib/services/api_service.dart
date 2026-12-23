@@ -9,6 +9,7 @@ part 'api/observability_waf_api_part.dart';
 part 'api/auth_security_api_part.dart';
 part 'api/storage_gluster_api_part.dart';
 part 'api/image_compliance_api_part.dart';
+part 'api/secrets_modules_api_part.dart';
 
 /// Service class to communicate with the Gubernator backend API.
 class ApiService {
@@ -873,12 +874,6 @@ class ApiService {
   /// Sets or resets an advanced volume tuning option.
   static Future<void> setGlusterVolumeOption(String name, String key, String value, {bool reset = false}) => StorageGlusterApi.setGlusterVolumeOption(name, key, value, reset: reset);
 
-  /// Fetches SRE Observability architecture profiles.
-  static Future<Map<String, dynamic>> getMonitorProfiles() => ObservabilityWafApi.getMonitorProfiles();
-
-  /// Switches active SRE Observability stack architecture profile.
-  static Future<Map<String, dynamic>> switchMonitorProfile(String profileId) => ObservabilityWafApi.switchMonitorProfile(profileId);
-
   /// Fetches global eBPF kernel stats and telemetry counters.
   static Future<EbpfStats> fetchEbpfStats() => ObservabilityWafApi.fetchEbpfStats();
 
@@ -1033,4 +1028,139 @@ class ApiService {
       ImageComplianceApi.remediateAllSafeOWASP();
   static Future<OWASPComposeHardenResultModel> hardenComposeOWASP(String composeYaml) =>
       ImageComplianceApi.hardenComposeOWASP(composeYaml);
+
+  // Stack Revisions, Zero-Downtime Rollouts & Git Volumes
+  static Future<Map<String, dynamic>?> fetchStackRevisions(String stackId) =>
+      ClusterApi.fetchStackRevisions(stackId);
+  static Future<Map<String, dynamic>?> fetchStackRevisionDiff(String stackId, int rev, {int? compare}) =>
+      ClusterApi.fetchStackRevisionDiff(stackId, rev, compare: compare);
+  static Future<Map<String, dynamic>> rollbackStack(String stackId, {int toRevision = 0, String strategy = '', bool pinDigests = false}) =>
+      ClusterApi.rollbackStack(stackId, toRevision: toRevision, strategy: strategy, pinDigests: pinDigests);
+  static Future<Map<String, dynamic>> rollforwardStack(String stackId, {int toRevision = 0, String strategy = '', bool pinDigests = false}) =>
+      ClusterApi.rollforwardStack(stackId, toRevision: toRevision, strategy: strategy, pinDigests: pinDigests);
+  static Future<Map<String, dynamic>> promoteStack(String stackId) =>
+      ClusterApi.promoteStack(stackId);
+  static Future<bool> abortStackRollout(String stackId) =>
+      ClusterApi.abortStackRollout(stackId);
+  static Future<int> pruneStackStandby(String stackId) =>
+      ClusterApi.pruneStackStandby(stackId);
+  static Future<Map<String, dynamic>?> fetchStackUpdates(String stackId) =>
+      ClusterApi.fetchStackUpdates(stackId);
+  static Future<Map<String, dynamic>> applyStackUpdate(String stackId) =>
+      ClusterApi.applyStackUpdate(stackId);
+  static Future<Map<String, dynamic>> configureStackGit(String stackId, Map<String, dynamic> payload) =>
+      ClusterApi.configureStackGit(stackId, payload);
+  static Future<Map<String, dynamic>> syncStackGit(String stackId, {String branch = '', String strategy = '', bool redeploy = true}) =>
+      ClusterApi.syncStackGit(stackId, branch: branch, strategy: strategy, redeploy: redeploy);
+  static Future<List<GitCredentialModel>> fetchGitCredentials() =>
+      ClusterApi.fetchGitCredentials();
+  static Future<Map<String, dynamic>> createGitCredential({required String name, required String authType, String username = 'git', required String secret}) =>
+      ClusterApi.createGitCredential(name: name, authType: authType, username: username, secret: secret);
+  static Future<bool> deleteGitCredential(String idOrName) =>
+      ClusterApi.deleteGitCredential(idOrName);
+  static Future<Map<String, dynamic>> testGitConnection({required String repo, String branch = '', String auth = ''}) =>
+      ClusterApi.testGitConnection(repo: repo, branch: branch, auth: auth);
+
+  // Docker Registries & Image Transfer
+  static Future<List<RegistryCredentialModel>> fetchRegistries() =>
+      ImageComplianceApi.fetchRegistries();
+  static Future<Map<String, dynamic>> createRegistry({
+    required String name,
+    required String registryUrl,
+    required String provider,
+    String username = '',
+    String secret = '',
+    bool insecureHttp = false,
+    bool isDefault = false,
+  }) =>
+      ImageComplianceApi.createRegistry(
+        name: name,
+        registryUrl: registryUrl,
+        provider: provider,
+        username: username,
+        secret: secret,
+        insecureHttp: insecureHttp,
+        isDefault: isDefault,
+      );
+  static Future<bool> deleteRegistry(String idOrName) =>
+      ImageComplianceApi.deleteRegistry(idOrName);
+  static Future<Map<String, dynamic>> testRegistry(String idOrName) =>
+      ImageComplianceApi.testRegistry(idOrName);
+  static Future<Map<String, dynamic>> testRegistryRaw({
+    required String registryUrl,
+    String username = '',
+    String secret = '',
+    bool insecureHttp = false,
+  }) =>
+      ImageComplianceApi.testRegistryRaw(
+        registryUrl: registryUrl,
+        username: username,
+        secret: secret,
+        insecureHttp: insecureHttp,
+      );
+  static Future<Map<String, dynamic>> syncRegistryToCluster(String idOrName, {String node = 'all'}) =>
+      ImageComplianceApi.syncRegistryToCluster(idOrName, node: node);
+  static Future<List<RegistryCatalogEntryModel>> fetchRegistryCatalog(String idOrName) =>
+      ImageComplianceApi.fetchRegistryCatalog(idOrName);
+  static Future<Map<String, dynamic>> deployLocalRegistry({String domain = 'registry.gbnt.local'}) =>
+      ImageComplianceApi.deployLocalRegistry(domain: domain);
+  static Future<ImageTransferResultModel> pullRegistryImage({required String image, String registryId = '', String nodeId = 'manager'}) =>
+      ImageComplianceApi.pullRegistryImage(image: image, registryId: registryId, nodeId: nodeId);
+  static Future<ImageTransferResultModel> pushRegistryImage({required String sourceImage, String targetImage = '', String registryId = '', String nodeId = 'manager'}) =>
+      ImageComplianceApi.pushRegistryImage(sourceImage: sourceImage, targetImage: targetImage, registryId: registryId, nodeId: nodeId);
+  static String exportImageUrl(String image, {String node = 'manager'}) =>
+      ImageComplianceApi.exportImageUrl(image, node: node);
+
+  // ── Optional Cluster Modules & Praetorian Guard Secrets (OpenBao) ──────────
+  static Future<ClusterModulesState> fetchClusterModules() =>
+      SecretsModulesApi.fetchClusterModules();
+  static Future<ClusterModulesState> toggleClusterModule(String moduleId, bool enabled) =>
+      SecretsModulesApi.toggleClusterModule(moduleId, enabled);
+  static Future<List<PraetorianSecret>> listPraetorianSecrets({String? scope}) =>
+      SecretsModulesApi.listPraetorianSecrets(scope: scope);
+  static Future<PraetorianSecret> upsertPraetorianSecret({
+    required String name,
+    required String value,
+    String description = '',
+    String scope = 'global',
+  }) =>
+      SecretsModulesApi.upsertPraetorianSecret(
+        name: name,
+        value: value,
+        description: description,
+        scope: scope,
+      );
+  static Future<void> deletePraetorianSecret(String idOrName) =>
+      SecretsModulesApi.deletePraetorianSecret(idOrName);
+  static Future<Map<String, dynamic>> getPraetorianVaultStatus() =>
+      SecretsModulesApi.getPraetorianVaultStatus();
+  static Future<int> syncPraetorianVault() =>
+      SecretsModulesApi.syncPraetorianVault();
+  static Future<String> getPraetorianVaultToken() =>
+      SecretsModulesApi.getPraetorianVaultToken();
+  static Future<PCIDSSSummaryModel> fetchPCIDSSStatus() =>
+      SecretsModulesApi.fetchPCIDSSStatus();
+  static Future<SOC2SummaryModel> fetchSOC2Status() =>
+      SecretsModulesApi.fetchSOC2Status();
+  static Future<UniversalRemediationResultModel> remediateCompliance({
+    required String standard,
+    String controlId = '',
+  }) =>
+      SecretsModulesApi.remediateCompliance(standard: standard, controlId: controlId);
+  static Future<UniversalRemediationResultModel> remediateComplianceAll() =>
+      SecretsModulesApi.remediateComplianceAll();
+  static Future<HAStatusModel> fetchHAStatus() =>
+      SecretsModulesApi.fetchHAStatus();
+  static Future<HAStatusModel> joinHAPeer(String nodeId, String raftAddr) =>
+      SecretsModulesApi.joinHAPeer(nodeId, raftAddr);
+  static Future<HAStatusModel> promoteHANode(String nodeId) =>
+      SecretsModulesApi.promoteHANode(nodeId);
+  static Future<HAStatusModel> demoteHANode(String nodeId) =>
+      SecretsModulesApi.demoteHANode(nodeId);
+  static Future<HAStatusModel> triggerHAFailover() =>
+      SecretsModulesApi.triggerHAFailover();
+  static Future<HAStatusModel> triggerHASnapshot() =>
+      SecretsModulesApi.triggerHASnapshot();
+  static Future<HAStatusModel> recoverHASingle() =>
+      SecretsModulesApi.recoverHASingle();
 }

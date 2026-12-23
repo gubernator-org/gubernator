@@ -976,4 +976,214 @@ class ClusterApi {
     } catch (_) {}
     return {'status': 'unknown'};
   }
+
+  // ─────────────────────────────────────────────────────────────
+  // Stack Revisions (Rollback / Rollforward), Zero-Downtime & Git Volumes
+  // ─────────────────────────────────────────────────────────────
+
+  static Map<String, dynamic> _decodeResponseMap(http.Response response) {
+    Map<String, dynamic> body;
+    try {
+      final decoded = response.body.isNotEmpty ? jsonDecode(response.body) : {};
+      body = decoded is Map<String, dynamic> ? decoded : {'data': decoded};
+    } catch (_) {
+      body = {'error': response.body.isNotEmpty ? response.body : 'HTTP ${response.statusCode}'};
+    }
+    body['_statusCode'] = response.statusCode;
+    return body;
+  }
+
+  static Future<Map<String, dynamic>?> fetchStackRevisions(String stackId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('/api/stack/$stackId/revisions'), headers: authHeaders)
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> fetchStackRevisionDiff(String stackId, int rev, {int? compare}) async {
+    try {
+      final q = compare != null ? '?compare=$compare' : '';
+      final response = await http
+          .get(Uri.parse('/api/stack/$stackId/revisions/$rev$q'), headers: authHeaders)
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>> rollbackStack(String stackId, {int toRevision = 0, String strategy = '', bool pinDigests = false}) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('/api/stack/$stackId/rollback'),
+            headers: authHeaders,
+            body: jsonEncode({'to_revision': toRevision, 'strategy': strategy, 'pin_digests': pinDigests}),
+          )
+          .timeout(const Duration(seconds: 90));
+      return _decodeResponseMap(response);
+    } catch (e) {
+      return {'_statusCode': 500, 'error': 'Error de conexión o tiempo de espera agotado: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> rollforwardStack(String stackId, {int toRevision = 0, String strategy = '', bool pinDigests = false}) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('/api/stack/$stackId/rollforward'),
+            headers: authHeaders,
+            body: jsonEncode({'to_revision': toRevision, 'strategy': strategy, 'pin_digests': pinDigests}),
+          )
+          .timeout(const Duration(seconds: 90));
+      return _decodeResponseMap(response);
+    } catch (e) {
+      return {'_statusCode': 500, 'error': 'Error de conexión o tiempo de espera agotado: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> promoteStack(String stackId) async {
+    try {
+      final response = await http
+          .post(Uri.parse('/api/stack/$stackId/promote'), headers: authHeaders)
+          .timeout(const Duration(seconds: 60));
+      return _decodeResponseMap(response);
+    } catch (e) {
+      return {'_statusCode': 500, 'error': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future<bool> abortStackRollout(String stackId) async {
+    try {
+      final response = await http
+          .post(Uri.parse('/api/stack/$stackId/abort'), headers: authHeaders)
+          .timeout(const Duration(seconds: 30));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<int> pruneStackStandby(String stackId) async {
+    try {
+      final response = await http
+          .post(Uri.parse('/api/stack/$stackId/prune-standby'), headers: authHeaders)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        return (body['pruned_containers'] as num?)?.toInt() ?? 0;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  static Future<Map<String, dynamic>?> fetchStackUpdates(String stackId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('/api/stack/$stackId/updates'), headers: authHeaders)
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>> applyStackUpdate(String stackId) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('/api/stack/$stackId/update'),
+            headers: authHeaders,
+            body: jsonEncode({}),
+          )
+          .timeout(const Duration(seconds: 90));
+      return _decodeResponseMap(response);
+    } catch (e) {
+      return {'_statusCode': 500, 'error': 'Error de conexión o tiempo de espera agotado: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> configureStackGit(String stackId, Map<String, dynamic> payload) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('/api/stack/$stackId/git-config'),
+            headers: authHeaders,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 45));
+      return _decodeResponseMap(response);
+    } catch (e) {
+      return {'_statusCode': 500, 'error': 'Error de conexión o tiempo de espera agotado: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> syncStackGit(String stackId, {String branch = '', String strategy = '', bool redeploy = true}) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('/api/stack/$stackId/git-sync'),
+            headers: authHeaders,
+            body: jsonEncode({'branch': branch, 'strategy': strategy, 'redeploy': redeploy}),
+          )
+          .timeout(const Duration(seconds: 90));
+      return _decodeResponseMap(response);
+    } catch (e) {
+      return {'_statusCode': 500, 'error': 'Error de conexión o tiempo de espera agotado: $e'};
+    }
+  }
+
+  static Future<List<GitCredentialModel>> fetchGitCredentials() async {
+    try {
+      final response = await http
+          .get(Uri.parse('/api/git/credentials'), headers: authHeaders)
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List;
+        return list.map((e) => GitCredentialModel.fromJson(e as Map<String, dynamic>)).toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<Map<String, dynamic>> createGitCredential({
+    required String name,
+    required String authType,
+    String username = 'git',
+    required String secret,
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/git/credentials'),
+      headers: authHeaders,
+      body: jsonEncode({'name': name, 'auth_type': authType, 'username': username, 'secret': secret}),
+    );
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    body['_statusCode'] = response.statusCode;
+    return body;
+  }
+
+  static Future<bool> deleteGitCredential(String idOrName) async {
+    final response = await http.delete(Uri.parse('/api/git/credentials/$idOrName'), headers: authHeaders);
+    return response.statusCode == 200;
+  }
+
+  static Future<Map<String, dynamic>> testGitConnection({
+    required String repo,
+    String branch = '',
+    String auth = '',
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/git/test'),
+      headers: authHeaders,
+      body: jsonEncode({'repo': repo, 'branch': branch, 'auth': auth}),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
 }

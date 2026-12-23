@@ -85,13 +85,3 @@ Located in the Flutter Web Dashboard under **Security & Directory** ➔ **Compli
 | **SIEM Diagnostics & Forwarding** | `gbnt security siem status` / `gbnt security siem test` |
 | **Admission Gatekeeper Policies** | `gbnt security policy set --signatures enforce` |
 | **Cosign Cryptographic Keys** | `gbnt security key generate` / `gbnt security key ls` |
-
----
-
-## 🗺️ 5. What's Next on the Compliance Roadmap?
-
-To reach the absolute pinnacle of enterprise cybersecurity compliance, the following frameworks are planned:
-
-1. **PCI-DSS v4.0 (Payment Card Industry):** Cardholder Data Environment (CDE) container network micro-segmentation and strict cryptographic key rotation.
-2. **SOC 2 Type II (Trust Services Criteria):** Automated continuous evidence collection across Security, Availability, Processing Integrity, Confidentiality, and Privacy.
-3. **1-Click Self-Healing Remediator:** Automated in-cluster remediation of detected misconfigurations (e.g. adding resource limits, dropping root capabilities, enforcing healthchecks).

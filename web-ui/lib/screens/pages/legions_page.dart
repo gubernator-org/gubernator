@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/shell_dialog.dart';
 import '../../widgets/log_viewer_dialog.dart';
 import '../../widgets/common_widgets.dart';
+import '../../widgets/stack_history_dialog.dart';
 
 part 'legions/legions_actions_dialogs_part.dart';
 part 'legions/stack_diagnostics_dialog_part.dart';
@@ -719,6 +720,34 @@ class _LegionsPageState extends State<LegionsPage> {
                         decorationStyle: TextDecorationStyle.dotted,
                       ),
                     ),
+                    if (!isBase && s.currentRevision > 0) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        onTap: () => showDialog(
+                          context: context,
+                          builder: (_) => StackHistoryDialog(stack: s, onChanged: widget.onRefresh),
+                        ),
+                        borderRadius: BorderRadius.circular(4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6366F1).withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: const Color(0xFF6366F1).withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Text(
+                            'v${s.currentRevision}',
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF818CF8),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: 4),
                     Icon(
                       Icons.arrow_forward_rounded,
@@ -954,6 +983,17 @@ class _LegionsPageState extends State<LegionsPage> {
                 const Color(0xFF10B981),
                 () => _startStack(s.id, s.name),
               ),
+            _actionBtn(Icons.rocket_launch, 'Redeploy Stack',
+                const Color(0xFFD29922), () => _redeployStack(s.id)),
+            _actionBtn(
+                Icons.history,
+                'Despliegues, Actualizaciones y Rollback${s.currentRevision > 0 ? ' (v${s.currentRevision})' : ''}',
+                const Color(0xFF6366F1), () {
+              showDialog(
+                context: context,
+                builder: (_) => StackHistoryDialog(stack: s, onChanged: widget.onRefresh),
+              );
+            }),
             _actionBtn(Icons.receipt_long, 'View Stack Logs & Placement Errors',
                 const Color(0xFF8B5CF6), () => _showStackLogsDialog(s)),
             _actionBtn(Icons.schema_outlined, 'View Schema',
@@ -970,8 +1010,6 @@ class _LegionsPageState extends State<LegionsPage> {
                     const Color(0xFF10B981), () => _duplicateStack(s)),
             _actionBtn(Icons.refresh, 'Restart Stack (Restart all containers)',
                 const Color(0xFF3B82F6), () => _restartStack(s.id, s.name)),
-            _actionBtn(Icons.rocket_launch, 'Redeploy Stack (Recreate containers)',
-                const Color(0xFFD29922), () => _redeployStack(s.id)),
             _actionBtn(Icons.auto_fix_high, 'Reconcile Stack (Purge dead containers & align replicas)',
                 const Color(0xFF06B6D4), () => _reconcileStack(s.id, s.name)),
             _actionBtn(Icons.bolt, 'Autoscale Settings (GPU / CPU)',

@@ -592,3 +592,97 @@ class ImageDistributeResultModel {
     );
   }
 }
+
+class RegistryCredentialModel {
+  final String id;
+  final String name;
+  final String registryUrl;
+  final String provider;
+  final String username;
+  final String secretHint;
+  final bool insecureHttp;
+  final bool isDefault;
+  final String createdAt;
+
+  RegistryCredentialModel({
+    required this.id,
+    required this.name,
+    required this.registryUrl,
+    required this.provider,
+    this.username = '',
+    this.secretHint = '',
+    this.insecureHttp = false,
+    this.isDefault = false,
+    this.createdAt = '',
+  });
+
+  factory RegistryCredentialModel.fromJson(Map<String, dynamic> json) {
+    return RegistryCredentialModel(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      registryUrl: json['registry_url']?.toString() ?? '',
+      provider: json['provider']?.toString() ?? 'custom',
+      username: json['username']?.toString() ?? '',
+      secretHint: json['secret_hint']?.toString() ?? '',
+      insecureHttp: json['insecure_http'] == true,
+      isDefault: json['is_default'] == true,
+      createdAt: json['created_at']?.toString() ?? '',
+    );
+  }
+}
+
+class RegistryCatalogEntryModel {
+  final String repository;
+  final List<String> tags;
+
+  RegistryCatalogEntryModel({
+    required this.repository,
+    this.tags = const [],
+  });
+
+  factory RegistryCatalogEntryModel.fromJson(Map<String, dynamic> json) {
+    return RegistryCatalogEntryModel(
+      repository: json['repository']?.toString() ?? '',
+      tags: (json['tags'] as List? ?? []).map((e) => e.toString()).toList(),
+    );
+  }
+}
+
+class ImageTransferResultModel {
+  final bool success;
+  final String image;
+  final List<String> images;
+  final String digest;
+  final String nodeId;
+  final Map<String, String> nodes;
+  final String duration;
+  final List<String> logs;
+  final String? error;
+
+  ImageTransferResultModel({
+    required this.success,
+    required this.image,
+    this.images = const [],
+    this.digest = '',
+    this.nodeId = '',
+    this.nodes = const {},
+    this.duration = '',
+    this.logs = const [],
+    this.error,
+  });
+
+  factory ImageTransferResultModel.fromJson(Map<String, dynamic> json) {
+    final rawNodes = json['nodes'] as Map<String, dynamic>? ?? {};
+    return ImageTransferResultModel(
+      success: json['success'] == true,
+      image: json['image']?.toString() ?? '',
+      images: (json['images'] as List? ?? []).map((e) => e.toString()).toList(),
+      digest: json['digest']?.toString() ?? '',
+      nodeId: json['node_id']?.toString() ?? '',
+      nodes: rawNodes.map((k, v) => MapEntry(k, v.toString())),
+      duration: json['duration']?.toString() ?? '',
+      logs: (json['logs'] as List? ?? []).map((e) => e.toString()).toList(),
+      error: json['error']?.toString(),
+    );
+  }
+}

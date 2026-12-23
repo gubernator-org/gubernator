@@ -62,6 +62,85 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
     );
   }
 
+  void _showUploadImageDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => ImageUploadDialog(
+        nodes: widget.state.nodes,
+        onSuccess: () {
+          _showSnackBar('✅ Image uploaded & loaded!');
+          _loadAllData();
+          widget.onRefresh();
+        },
+      ),
+    );
+  }
+
+  void _showPullImageDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => ImagePullDialog(
+        nodes: widget.state.nodes,
+        onSuccess: () {
+          _showSnackBar('✅ Image pulled from registry!');
+          _loadAllData();
+          widget.onRefresh();
+        },
+      ),
+    );
+  }
+
+  void _showPushImageDialog(String sourceImage) {
+    showDialog(
+      context: context,
+      builder: (ctx) => ImagePushDialog(
+        sourceImage: sourceImage,
+        nodes: widget.state.nodes,
+        onSuccess: () {
+          _showSnackBar('✅ Image pushed to registry!');
+          _loadAllData();
+        },
+      ),
+    );
+  }
+
+  void _showRegistriesDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => RegistryManagerDialog(
+        nodes: widget.state.nodes,
+        onChanged: () {
+          _loadAllData();
+          widget.onRefresh();
+        },
+      ),
+    );
+  }
+
+  void _exportImageArchive(String imageName) {
+    final url = ApiService.exportImageUrl(imageName);
+    final req = html.HttpRequest();
+    req.open('GET', url);
+    req.responseType = 'blob';
+    final token = ApiService.authToken;
+    if (token != null && token.isNotEmpty) {
+      req.setRequestHeader('Authorization', 'Bearer $token');
+    }
+    req.onLoad.listen((_) {
+      if (req.status == 200 && req.response is html.Blob) {
+        final blobUrl = html.Url.createObjectUrlFromBlob(req.response as html.Blob);
+        final safe = '${imageName.replaceAll(RegExp(r'[/:@]'), '_')}.tar.gz';
+        final anchor = html.AnchorElement(href: blobUrl)..setAttribute('download', safe);
+        anchor.click();
+        html.Url.revokeObjectUrl(blobUrl);
+        _showSnackBar('✅ Downloaded $safe');
+      } else {
+        _showSnackBar('Export failed (${req.status})', isError: true);
+      }
+    });
+    req.send();
+  }
+
   void _showBuildDialog({String? initialDockerfile, String? initialTag}) {
     showDialog(
       context: context,
@@ -702,9 +781,13 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
 
     return Column(
       children: [
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
+            SizedBox(
+              width: 280,
               child: TextField(
                 decoration: InputDecoration(
                   hintText: 'Search scanned images...',
@@ -717,7 +800,6 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
                 onChanged: (val) => _updateState(() => _scanSearch = val),
               ),
             ),
-            const SizedBox(width: 12),
             DropdownButton<String>(
               value: _severityFilter,
               items: const [
@@ -731,7 +813,6 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
                 if (val != null) _updateState(() => _severityFilter = val);
               },
             ),
-            const SizedBox(width: 12),
             FilledButton.icon(
               icon: const Icon(Icons.sync, size: 18),
               label: const Text('Scan All Cluster Images'),
@@ -750,7 +831,6 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
                 }
               },
             ),
-            const SizedBox(width: 8),
             Tooltip(
               message: 'Purge all scan records for images not in active stacks',
               child: OutlinedButton.icon(
@@ -759,7 +839,6 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
                 onPressed: _pruneOrphans,
               ),
             ),
-            const SizedBox(width: 8),
             Tooltip(
               message: 'Prune unused and dangling Docker images across all hosts to reclaim disk space',
               child: OutlinedButton.icon(
@@ -768,14 +847,27 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
                 onPressed: _pruneHostImages,
               ),
             ),
-            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.dns_outlined, size: 16),
+              label: const Text('Registries'),
+              onPressed: _showRegistriesDialog,
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.upload_file, size: 16, color: Color(0xFF38BDF8)),
+              label: const Text('Upload .tar'),
+              onPressed: _showUploadImageDialog,
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.cloud_download_outlined, size: 16, color: Color(0xFF10B981)),
+              label: const Text('Pull'),
+              onPressed: _showPullImageDialog,
+            ),
             FilledButton.icon(
               icon: const Icon(Icons.build_circle_outlined, size: 18),
               label: const Text('Forge (Build Image)'),
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFFF97316)),
               onPressed: () => _showBuildDialog(),
             ),
-            const SizedBox(width: 8),
             FilledButton.icon(
               icon: const Icon(Icons.radar, size: 18),
               label: const Text('Scan Image'),
@@ -1110,6 +1202,18 @@ extension _ImageVulnSbomExt on _ImageSecurityPageState {
                                 signatureSigner: s.signatureSigner,
                                 currentHosts: s.hosts,
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.cloud_upload_outlined, size: 16, color: Color(0xFF8B5CF6)),
+                              label: const Text('Push', style: TextStyle(color: Color(0xFF8B5CF6))),
+                              onPressed: () => _showPushImageDialog(s.imageName),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              tooltip: 'Export .tar.gz to PC',
+                              icon: const Icon(Icons.download_outlined, size: 18, color: Color(0xFF38BDF8)),
+                              onPressed: () => _exportImageArchive(s.imageName),
                             ),
                             const SizedBox(width: 8),
                             OutlinedButton.icon(

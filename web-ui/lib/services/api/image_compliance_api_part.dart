@@ -675,4 +675,148 @@ class ImageComplianceApi {
     }
     throw Exception('OWASP Compose hardening failed: ${response.body}');
   }
+
+  // ─────────────────────────────────────────────────────────────
+  // Registries, Credentials & Image Transfer (Upload/Export/Pull/Push)
+  // ─────────────────────────────────────────────────────────────
+
+  static Future<List<RegistryCredentialModel>> fetchRegistries() async {
+    final response = await http.get(Uri.parse('/api/registries'), headers: authHeaders);
+    if (response.statusCode == 200) {
+      final list = jsonDecode(response.body) as List;
+      return list.map((e) => RegistryCredentialModel.fromJson(e as Map<String, dynamic>)).toList();
+    }
+    return [];
+  }
+
+  static Future<Map<String, dynamic>> createRegistry({
+    required String name,
+    required String registryUrl,
+    required String provider,
+    String username = '',
+    String secret = '',
+    bool insecureHttp = false,
+    bool isDefault = false,
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/registries'),
+      headers: authHeaders,
+      body: jsonEncode({
+        'name': name,
+        'registry_url': registryUrl,
+        'provider': provider,
+        'username': username,
+        'secret': secret,
+        'insecure_http': insecureHttp,
+        'is_default': isDefault,
+      }),
+    );
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    body['_statusCode'] = response.statusCode;
+    return body;
+  }
+
+  static Future<bool> deleteRegistry(String idOrName) async {
+    final response = await http.delete(Uri.parse('/api/registries/$idOrName'), headers: authHeaders);
+    return response.statusCode == 200;
+  }
+
+  static Future<Map<String, dynamic>> testRegistry(String idOrName) async {
+    final response = await http.post(Uri.parse('/api/registries/$idOrName/test'), headers: authHeaders);
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>> testRegistryRaw({
+    required String registryUrl,
+    String username = '',
+    String secret = '',
+    bool insecureHttp = false,
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/registries/test'),
+      headers: authHeaders,
+      body: jsonEncode({
+        'registry_url': registryUrl,
+        'username': username,
+        'secret': secret,
+        'insecure_http': insecureHttp,
+      }),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>> syncRegistryToCluster(String idOrName, {String node = 'all'}) async {
+    final response = await http.post(
+      Uri.parse('/api/registries/$idOrName/sync'),
+      headers: authHeaders,
+      body: jsonEncode({'node': node}),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<List<RegistryCatalogEntryModel>> fetchRegistryCatalog(String idOrName) async {
+    final response = await http.get(Uri.parse('/api/registries/$idOrName/catalog'), headers: authHeaders);
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return (data['repositories'] as List? ?? [])
+          .map((e) => RegistryCatalogEntryModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    throw Exception('Catalog error (${response.statusCode}): ${response.body}');
+  }
+
+  static Future<Map<String, dynamic>> deployLocalRegistry({String domain = 'registry.gbnt.local'}) async {
+    final response = await http.post(
+      Uri.parse('/api/registries/deploy-local'),
+      headers: authHeaders,
+      body: jsonEncode({'domain': domain}),
+    );
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    body['_statusCode'] = response.statusCode;
+    return body;
+  }
+
+  static Future<ImageTransferResultModel> pullRegistryImage({
+    required String image,
+    String registryId = '',
+    String nodeId = 'manager',
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/images/pull'),
+      headers: authHeaders,
+      body: jsonEncode({'image': image, 'registry_id': registryId, 'node_id': nodeId}),
+    );
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode == 200) {
+      return ImageTransferResultModel.fromJson(data);
+    }
+    throw Exception(data['error']?.toString() ?? 'Pull failed (${response.statusCode})');
+  }
+
+  static Future<ImageTransferResultModel> pushRegistryImage({
+    required String sourceImage,
+    String targetImage = '',
+    String registryId = '',
+    String nodeId = 'manager',
+  }) async {
+    final response = await http.post(
+      Uri.parse('/api/images/push'),
+      headers: authHeaders,
+      body: jsonEncode({
+        'source_image': sourceImage,
+        'target_image': targetImage,
+        'registry_id': registryId,
+        'node_id': nodeId,
+      }),
+    );
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode == 200) {
+      return ImageTransferResultModel.fromJson(data);
+    }
+    throw Exception(data['error']?.toString() ?? 'Push failed (${response.statusCode})');
+  }
+
+  static String exportImageUrl(String image, {String node = 'manager'}) {
+    return '/api/images/export?image=${Uri.encodeQueryComponent(image)}&node=${Uri.encodeQueryComponent(node)}';
+  }
 }

@@ -6,6 +6,13 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
   // ---------------------------------------------------------------------------
 
   Widget _buildComplianceHubTab(bool isDark, Color primaryColor) {
+    final packEnabled = widget.state.modules.compliancePackEnabled;
+    final activeStd = (!packEnabled &&
+            (_selectedComplianceStandard == "PCIDSS" ||
+                _selectedComplianceStandard == "SOC2"))
+        ? "NIS2"
+        : _selectedComplianceStandard;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -29,7 +36,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 isDark: isDark,
                 primaryColor: const Color(0xFF3B82F6),
                 title: "🇪🇺 NIS 2 Directive (EU 2022/2555)",
-                isSelected: _selectedComplianceStandard == "NIS2",
+                isSelected: activeStd == "NIS2",
                 onTap: () {
                   _updateState(() => _selectedComplianceStandard = "NIS2");
                   if (_nis2Summary == null) {
@@ -41,7 +48,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 isDark: isDark,
                 primaryColor: const Color(0xFF6366F1),
                 title: "🔒 CIS Docker Benchmark v1.6.0",
-                isSelected: _selectedComplianceStandard == "CIS",
+                isSelected: activeStd == "CIS",
                 onTap: () {
                   _updateState(() => _selectedComplianceStandard = "CIS");
                   if (_cisSummary == null) {
@@ -53,7 +60,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 isDark: isDark,
                 primaryColor: const Color(0xFF14B8A6),
                 title: "🇪🇸 Spanish ENS (RD 311/2022)",
-                isSelected: _selectedComplianceStandard == "ENS",
+                isSelected: activeStd == "ENS",
                 onTap: () {
                   _updateState(() => _selectedComplianceStandard = "ENS");
                   if (_ensSummary == null) {
@@ -65,7 +72,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 isDark: isDark,
                 primaryColor: const Color(0xFF8B5CF6),
                 title: "🌐 ISO/IEC 27001:2022 (Annex A)",
-                isSelected: _selectedComplianceStandard == "ISO27001",
+                isSelected: activeStd == "ISO27001",
                 onTap: () {
                   _updateState(() => _selectedComplianceStandard = "ISO27001");
                   if (_isoSummary == null) {
@@ -77,7 +84,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 isDark: isDark,
                 primaryColor: const Color(0xFFF59E0B),
                 title: "🏛️ EU DORA (Reg. 2022/2554)",
-                isSelected: _selectedComplianceStandard == "DORA",
+                isSelected: activeStd == "DORA",
                 onTap: () {
                   _updateState(() => _selectedComplianceStandard = "DORA");
                   if (_doraSummary == null) {
@@ -89,7 +96,7 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 isDark: isDark,
                 primaryColor: const Color(0xFF06B6D4),
                 title: "🛡️ OWASP Suite (Top 10 / ASVS / DAST)",
-                isSelected: _selectedComplianceStandard == "OWASP",
+                isSelected: activeStd == "OWASP",
                 onTap: () {
                   _updateState(() => _selectedComplianceStandard = "OWASP");
                   if (_owaspSummary == null) {
@@ -97,24 +104,55 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                   }
                 },
               ),
+              if (packEnabled) ...[
+                _buildStandardPill(
+                  isDark: isDark,
+                  primaryColor: const Color(0xFFEC4899),
+                  title: "💳 PCI-DSS v4.0",
+                  isSelected: activeStd == "PCIDSS",
+                  onTap: () {
+                    _updateState(() => _selectedComplianceStandard = "PCIDSS");
+                    if (_pcidssSummary == null) {
+                      _loadPCIDSSStatus();
+                    }
+                  },
+                ),
+                _buildStandardPill(
+                  isDark: isDark,
+                  primaryColor: const Color(0xFF0EA5E9),
+                  title: "🏛️ SOC 2 Type II",
+                  isSelected: activeStd == "SOC2",
+                  onTap: () {
+                    _updateState(() => _selectedComplianceStandard = "SOC2");
+                    if (_soc2Summary == null) {
+                      _loadSOC2Status();
+                    }
+                  },
+                ),
+              ],
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        if (packEnabled) _buildUniversalRemediationStrip(isDark, activeStd),
 
         // Active Standard Dashboard View
         Expanded(
-          child: _selectedComplianceStandard == "NIS2"
+          child: activeStd == "NIS2"
               ? _buildNIS2DashboardTab(isDark, primaryColor)
-              : (_selectedComplianceStandard == "CIS"
+              : (activeStd == "CIS"
                   ? _buildCISDockerDashboardTab(isDark, primaryColor)
-                  : (_selectedComplianceStandard == "ENS"
+                  : (activeStd == "ENS"
                       ? _buildENSDashboardTab(isDark, primaryColor)
-                      : (_selectedComplianceStandard == "ISO27001"
+                      : (activeStd == "ISO27001"
                           ? _buildISO27001DashboardTab(isDark, primaryColor)
-                          : (_selectedComplianceStandard == "OWASP"
+                          : (activeStd == "OWASP"
                               ? _buildOWASPDashboardTab(isDark, primaryColor)
-                              : _buildDORADashboardTab(isDark, primaryColor))))),
+                              : (activeStd == "PCIDSS"
+                                  ? _buildPCIDSSDashboardTab(isDark, primaryColor)
+                                  : (activeStd == "SOC2"
+                                      ? _buildSOC2DashboardTab(isDark, primaryColor)
+                                      : _buildDORADashboardTab(isDark, primaryColor))))))),
         ),
       ],
     );
@@ -424,35 +462,75 @@ extension _SecurityComplianceNis2Ext on _SecurityPageState {
                 flagIcon: "🏛️",
                 accentColor: const Color(0xFFF59E0B),
               ),
+              if (widget.state.modules.compliancePackEnabled) ...[
+                _buildComplianceMiniPill(
+                  isDark: isDark,
+                  standardKey: "PCIDSS",
+                  title: "PCI-DSS v4",
+                  score: overview?.getStandard("PCIDSS")?.score ?? (_pcidssSummary?.overallScore ?? 0.0),
+                  flagIcon: "💳",
+                  accentColor: const Color(0xFFEC4899),
+                ),
+                _buildComplianceMiniPill(
+                  isDark: isDark,
+                  standardKey: "SOC2",
+                  title: "SOC 2 II",
+                  score: overview?.getStandard("SOC2")?.score ?? (_soc2Summary?.overallScore ?? 0.0),
+                  flagIcon: "🏛️",
+                  accentColor: const Color(0xFF0EA5E9),
+                ),
+              ],
             ],
           ),
 
-          // Right: Master Re-evaluation Button
-          ElevatedButton.icon(
-            onPressed: _evaluatingAllCompliance ? null : _evaluateAllCompliance,
-            icon: _evaluatingAllCompliance
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                    ),
-                  )
-                : const Icon(Icons.shield_outlined, size: 18),
-            label: Text(
-              _evaluatingAllCompliance ? "Auditing Cluster..." : "Re-evaluate Entire Cluster",
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2563EB),
-              foregroundColor: Colors.white,
-              disabledBackgroundColor: const Color(0xFF2563EB).withValues(alpha: 0.6),
-              disabledForegroundColor: Colors.white70,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              elevation: 2,
-            ),
+          // Right: Action Buttons
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (widget.state.modules.compliancePackEnabled)
+                ElevatedButton.icon(
+                  onPressed: _universalRemediating ? null : () => _confirmAndRunUniversalRemediation("ALL"),
+                  icon: const Icon(Icons.bolt, size: 18),
+                  label: Text(
+                    _universalRemediating ? "Remediating..." : "1-Click Remediate All",
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF8B5CF6),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    elevation: 2,
+                  ),
+                ),
+              ElevatedButton.icon(
+                onPressed: _evaluatingAllCompliance ? null : _evaluateAllCompliance,
+                icon: _evaluatingAllCompliance
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : const Icon(Icons.shield_outlined, size: 18),
+                label: Text(
+                  _evaluatingAllCompliance ? "Auditing Cluster..." : "Re-evaluate Entire Cluster",
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: const Color(0xFF2563EB).withValues(alpha: 0.6),
+                  disabledForegroundColor: Colors.white70,
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  elevation: 2,
+                ),
+              ),
+            ],
           ),
         ],
       ),

@@ -985,3 +985,234 @@ class OWASPComposeHardenResultModel {
     );
   }
 }
+
+class PCIDSSControlModel {
+  final String id;
+  final String requirement;
+  final String goal;
+  final String title;
+  final String description;
+  final String status;
+  final double score;
+  final String evidence;
+  final String remediation;
+  final bool autoRemediable;
+
+  PCIDSSControlModel({
+    required this.id,
+    required this.requirement,
+    required this.goal,
+    required this.title,
+    required this.description,
+    required this.status,
+    required this.score,
+    required this.evidence,
+    required this.remediation,
+    this.autoRemediable = false,
+  });
+
+  factory PCIDSSControlModel.fromJson(Map<String, dynamic> json) {
+    return PCIDSSControlModel(
+      id: json['id']?.toString() ?? '',
+      requirement: json['requirement']?.toString() ?? '',
+      goal: json['goal']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'NON_COMPLIANT',
+      score: (json['score'] as num?)?.toDouble() ?? 0.0,
+      evidence: json['evidence']?.toString() ?? '',
+      remediation: json['remediation']?.toString() ?? '',
+      autoRemediable: json['auto_remediable'] == true,
+    );
+  }
+}
+
+class PCIDSSSummaryModel {
+  final String evaluatedAt;
+  final String standardVersion;
+  final double overallScore;
+  final String postureGrade;
+  final String readiness;
+  final Map<String, double> goalScores;
+  final int compliantCount;
+  final int partialCount;
+  final int nonCompliantCount;
+  final int totalControls;
+  final List<PCIDSSControlModel> controls;
+
+  PCIDSSSummaryModel({
+    required this.evaluatedAt,
+    required this.standardVersion,
+    required this.overallScore,
+    required this.postureGrade,
+    required this.readiness,
+    required this.goalScores,
+    required this.compliantCount,
+    required this.partialCount,
+    required this.nonCompliantCount,
+    required this.totalControls,
+    required this.controls,
+  });
+
+  factory PCIDSSSummaryModel.fromJson(Map<String, dynamic> json) {
+    final goals = <String, double>{};
+    if (json['goal_scores'] is Map) {
+      (json['goal_scores'] as Map).forEach((k, v) {
+        goals[k.toString()] = (v as num?)?.toDouble() ?? 0.0;
+      });
+    }
+    final ctrls = (json['controls'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(PCIDSSControlModel.fromJson)
+        .toList();
+    return PCIDSSSummaryModel(
+      evaluatedAt: json['evaluated_at']?.toString() ?? '',
+      standardVersion: json['standard_version']?.toString() ?? 'PCI-DSS v4.0',
+      overallScore: (json['overall_score'] as num?)?.toDouble() ?? 0.0,
+      postureGrade: json['posture_grade']?.toString() ?? 'D',
+      readiness: json['readiness']?.toString() ?? 'INSUFFICIENT',
+      goalScores: goals,
+      compliantCount: (json['compliant_count'] as num?)?.toInt() ?? 0,
+      partialCount: (json['partial_count'] as num?)?.toInt() ?? 0,
+      nonCompliantCount: (json['non_compliant_count'] as num?)?.toInt() ?? 0,
+      totalControls: (json['total_controls'] as num?)?.toInt() ?? ctrls.length,
+      controls: ctrls,
+    );
+  }
+}
+
+class SOC2ControlModel {
+  final String id;
+  final String criteria;
+  final String category;
+  final String title;
+  final String description;
+  final String status;
+  final double score;
+  final String evidence;
+  final String remediation;
+  final bool autoRemediable;
+
+  SOC2ControlModel({
+    required this.id,
+    required this.criteria,
+    required this.category,
+    required this.title,
+    required this.description,
+    required this.status,
+    required this.score,
+    required this.evidence,
+    required this.remediation,
+    this.autoRemediable = false,
+  });
+
+  factory SOC2ControlModel.fromJson(Map<String, dynamic> json) {
+    return SOC2ControlModel(
+      id: json['id']?.toString() ?? '',
+      criteria: json['criteria']?.toString() ?? '',
+      category: json['category']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'NON_COMPLIANT',
+      score: (json['score'] as num?)?.toDouble() ?? 0.0,
+      evidence: json['evidence']?.toString() ?? '',
+      remediation: json['remediation']?.toString() ?? '',
+      autoRemediable: json['auto_remediable'] == true,
+    );
+  }
+}
+
+class SOC2SummaryModel {
+  final String evaluatedAt;
+  final String standardVersion;
+  final double overallScore;
+  final String postureGrade;
+  final String readiness;
+  final double securityScore;
+  final double availabilityScore;
+  final double processingScore;
+  final double confidentialityScore;
+  final double privacyScore;
+  final int compliantCount;
+  final int partialCount;
+  final int nonCompliantCount;
+  final int totalControls;
+  final List<SOC2ControlModel> controls;
+
+  SOC2SummaryModel({
+    required this.evaluatedAt,
+    required this.standardVersion,
+    required this.overallScore,
+    required this.postureGrade,
+    required this.readiness,
+    required this.securityScore,
+    required this.availabilityScore,
+    required this.processingScore,
+    required this.confidentialityScore,
+    required this.privacyScore,
+    required this.compliantCount,
+    required this.partialCount,
+    required this.nonCompliantCount,
+    required this.totalControls,
+    required this.controls,
+  });
+
+  factory SOC2SummaryModel.fromJson(Map<String, dynamic> json) {
+    final ctrls = (json['controls'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(SOC2ControlModel.fromJson)
+        .toList();
+    return SOC2SummaryModel(
+      evaluatedAt: json['evaluated_at']?.toString() ?? '',
+      standardVersion: json['standard_version']?.toString() ?? 'AICPA SOC 2 Type II (TSC)',
+      overallScore: (json['overall_score'] as num?)?.toDouble() ?? 0.0,
+      postureGrade: json['posture_grade']?.toString() ?? 'D',
+      readiness: json['readiness']?.toString() ?? 'INSUFFICIENT',
+      securityScore: (json['security_score'] as num?)?.toDouble() ?? 0.0,
+      availabilityScore: (json['availability_score'] as num?)?.toDouble() ?? 0.0,
+      processingScore: (json['processing_score'] as num?)?.toDouble() ?? 0.0,
+      confidentialityScore: (json['confidentiality_score'] as num?)?.toDouble() ?? 0.0,
+      privacyScore: (json['privacy_score'] as num?)?.toDouble() ?? 0.0,
+      compliantCount: (json['compliant_count'] as num?)?.toInt() ?? 0,
+      partialCount: (json['partial_count'] as num?)?.toInt() ?? 0,
+      nonCompliantCount: (json['non_compliant_count'] as num?)?.toInt() ?? 0,
+      totalControls: (json['total_controls'] as num?)?.toInt() ?? ctrls.length,
+      controls: ctrls,
+    );
+  }
+}
+
+class UniversalRemediationResultModel {
+  final bool success;
+  final String standard;
+  final String controlId;
+  final List<String> actionsTaken;
+  final List<String> standardsImpacted;
+  final double beforeOverall;
+  final double afterOverall;
+  final String message;
+
+  UniversalRemediationResultModel({
+    this.success = false,
+    this.standard = 'ALL',
+    this.controlId = '',
+    this.actionsTaken = const [],
+    this.standardsImpacted = const [],
+    this.beforeOverall = 0.0,
+    this.afterOverall = 0.0,
+    this.message = '',
+  });
+
+  factory UniversalRemediationResultModel.fromJson(Map<String, dynamic> json) {
+    return UniversalRemediationResultModel(
+      success: json['success'] == true,
+      standard: json['standard']?.toString() ?? 'ALL',
+      controlId: json['control_id']?.toString() ?? '',
+      actionsTaken: (json['actions_taken'] as List? ?? []).map((e) => e.toString()).toList(),
+      standardsImpacted: (json['standards_impacted'] as List? ?? []).map((e) => e.toString()).toList(),
+      beforeOverall: (json['before_overall'] as num?)?.toDouble() ?? 0.0,
+      afterOverall: (json['after_overall'] as num?)?.toDouble() ?? 0.0,
+      message: json['message']?.toString() ?? '',
+    );
+  }
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/caddy"
 	"github.com/gubernator-org/gubernator/internal/coredns"
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/ha"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 	"github.com/gubernator-org/gubernator/internal/nodemanager"
 )
@@ -171,10 +172,14 @@ func NodeHeartbeatHandler(c *gin.Context) {
 	nodemanager.ClearAuthMismatch(c.ClientIP())
 	nodemanager.ClearAuthMismatch(existingNode.IP)
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"message":          "Heartbeat received",
 		"server_timestamp": time.Now().Unix(),
-	})
+	}
+	if haInfo := ha.ClusterHAHeartbeatInfo(); haInfo != nil {
+		resp["cluster_ha"] = haInfo
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // ClusterTokenHandler Get Cluster Join Token.

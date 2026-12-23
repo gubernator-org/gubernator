@@ -232,6 +232,25 @@ func PruneAllDeadAndOrphanTasks() (prunedCount int, err error) {
 
 // reconcileStackInternal performs the core reconciliation logic for a single stack.
 func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool) (prunedCount int, rescheduledCount int) {
+	// Skip stacks undergoing an active Zero-Downtime rollout/preview so verifying/draining/preview slots are never pruned.
+	switch stack.RolloutStatus {
+	case "in_progress", "verifying", "awaiting_promotion", "switching", "draining", "paused":
+		var activeTasks []db.Task
+		db.DB.Joins("JOIN services ON services.id = tasks.service_id").
+			Where("services.stack_id = ? AND tasks.status != ?", stack.ID, "dead").
+			Find(&activeTasks)
+		for _, t := range activeTasks {
+			cn := t.ContainerName
+			if cn == "" && len(t.ID) >= 8 {
+				cn = "gbnt-" + t.ID
+			}
+			if cn != "" {
+				validContainerNames[cn] = true
+			}
+		}
+		return 0, 0
+	}
+
 	var services []db.Service
 	if err := db.DB.Where("stack_id = ?", stack.ID).Find(&services).Error; err != nil {
 		return 0, 0
@@ -327,6 +346,11 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 					}
 				}
 
+				if task.TrafficState == db.TrafficStandby || task.TrafficState == db.TrafficPreview || task.TrafficState == db.TrafficVerifying || task.TrafficState == db.TrafficDraining {
+					// Preserve warm standby/preview/verifying/draining containers without counting them against DesiredReplicas.
+					validContainerNames[cName] = true
+					continue
+				}
 				runningTasks = append(runningTasks, task)
 				validContainerNames[cName] = true
 			} else if task.Status == "stopped" {

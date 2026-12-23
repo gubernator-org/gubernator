@@ -25,10 +25,6 @@ import 'pages/storage_page.dart';
 import 'pages/image_security_page.dart';
 import 'pages/compose_studio_page.dart';
 import 'pages/ebpf_page.dart';
-import 'pages/opensearch_dashboards_page.dart';
-import 'pages/opensearch_discover_page.dart';
-import 'pages/opensearch_traces_page.dart';
-import 'pages/sre_feature_adaptive_page.dart';
 
 /// Main application shell with sidebar navigation + content area.
 class AppShell extends StatefulWidget {
@@ -260,6 +256,9 @@ class _AppShellState extends State<AppShell> {
           _loading = false;
           _error = null;
           _lastRefresh = DateTime.now();
+          if (!data.modules.secretsEnabled && _selectedIndex == 15 && _selectedSubIndex == 7) {
+            _selectedSubIndex = 0;
+          }
         });
         if (shouldPrompt) {
           _hasPromptedUpdate = true;
@@ -548,47 +547,23 @@ class _AppShellState extends State<AppShell> {
               ),
             ],
           ),
-          // Monitoring (Grafana or OpenSearch Dashboards)
-          SidebarItem(
+          const SidebarItem(
             index: 9,
-            icon: _state.activeSreProfile == 'enterprise-elk'
-                ? Icons.dashboard_customize_outlined
-                : Icons.analytics_outlined,
-            activeIcon: _state.activeSreProfile == 'enterprise-elk'
-                ? Icons.dashboard_customize
-                : Icons.analytics,
-            label: _state.activeSreProfile == 'enterprise-elk'
-                ? 'OpenSearch Dashboards'
-                : (_state.activeSreProfile == 'ultra-light'
-                    ? 'VMUI / Grafana'
-                    : 'Monitoring'),
+            icon: Icons.analytics_outlined,
+            activeIcon: Icons.analytics,
+            label: 'Monitoring',
           ),
-          // Logs Explorer (Loki, OpenSearch SIEM or VictoriaLogs)
-          SidebarItem(
+          const SidebarItem(
             index: 10,
-            icon: _state.activeSreProfile == 'enterprise-elk'
-                ? Icons.security_update_good_outlined
-                : Icons.receipt_long_outlined,
-            activeIcon: _state.activeSreProfile == 'enterprise-elk'
-                ? Icons.security_update_good
-                : Icons.receipt_long,
-            label: _state.activeSreProfile == 'enterprise-elk'
-                ? 'SIEM & Audit Logs'
-                : (_state.activeSreProfile == 'ultra-light'
-                    ? 'VictoriaLogs'
-                    : 'Loki Logs'),
+            icon: Icons.receipt_long_outlined,
+            activeIcon: Icons.receipt_long,
+            label: 'Loki Logs',
           ),
-          SidebarItem(
+          const SidebarItem(
             index: 12,
-            icon: _state.activeSreProfile == 'enterprise-elk'
-                ? Icons.polyline_outlined
-                : Icons.timeline_outlined,
-            activeIcon: _state.activeSreProfile == 'enterprise-elk'
-                ? Icons.polyline
-                : Icons.timeline,
-            label: _state.activeSreProfile == 'enterprise-elk'
-                ? 'Trace Analytics'
-                : 'Jaeger',
+            icon: Icons.timeline_outlined,
+            activeIcon: Icons.timeline,
+            label: 'Jaeger',
           ),
         ],
       ),
@@ -649,12 +624,12 @@ class _AppShellState extends State<AppShell> {
           ),
         ],
       ),
-      const SidebarSection(
+      SidebarSection(
         id: 'security',
         title: 'Security',
         icon: Icons.verified_user_outlined,
         items: [
-          SidebarItem(
+          const SidebarItem(
             index: 5,
             icon: Icons.security_outlined,
             activeIcon: Icons.security,
@@ -718,6 +693,17 @@ class _AppShellState extends State<AppShell> {
                 icon: Icons.policy_outlined,
                 label: 'OWASP Security Suite',
               ),
+              const SidebarSubItem(
+                subIndex: 6,
+                icon: Icons.vpn_key_outlined,
+                label: 'Git Credentials',
+              ),
+              if (_state.modules.secretsEnabled)
+                const SidebarSubItem(
+                  subIndex: 7,
+                  icon: Icons.enhanced_encryption_outlined,
+                  label: 'Praetorian Secrets',
+                ),
             ],
           ),
         ],
@@ -762,20 +748,6 @@ class _AppShellState extends State<AppShell> {
   }
 
   String _getPageLabel(int index) {
-    if (index == 9) {
-      if (_state.activeSreProfile == 'enterprise-elk') return 'OpenSearch Dashboards';
-      if (_state.activeSreProfile == 'ultra-light') return 'VMUI / Grafana';
-      return 'Monitoring';
-    }
-    if (index == 10) {
-      if (_state.activeSreProfile == 'enterprise-elk') return 'SIEM & Audit Logs';
-      if (_state.activeSreProfile == 'ultra-light') return 'VictoriaLogs';
-      return 'Loki Logs';
-    }
-    if (index == 12) {
-      if (_state.activeSreProfile == 'enterprise-elk') return 'Trace Analytics (APM)';
-      return 'Jaeger';
-    }
     if (index >= 0 && index < _pageLabels.length) {
       return _pageLabels[index];
     }
@@ -791,6 +763,9 @@ class _AppShellState extends State<AppShell> {
           onViewLegions: () => _selectDestination(2),
           onViewCenturions: () => _selectDestination(1),
           onViewTasks: () => _selectDestination(3),
+          onOpenSecrets: () => _selectDestination(15, subIndex: 7),
+          onOpenCompliance: () => _selectDestination(15, subIndex: 4),
+          onOpenHA: () => _selectDestination(1),
           onViewStackContainers: (stackName) {
             final owningSection = _sectionIdForIndex(3);
             setState(() {
@@ -869,37 +844,14 @@ class _AppShellState extends State<AppShell> {
           selectedSubIndex: _selectedSubIndex,
         );
       case 9:
-        if (_state.activeSreProfile == 'enterprise-elk') {
-          return const OpenSearchDashboardsPage();
-        }
         return _grafanaPage;
       case 10:
-        if (_state.activeSreProfile == 'enterprise-elk') {
-          return OpenSearchDiscoverPage(
-            onSwitchedProfile: _fetchData,
-          );
-        }
         return LokiLogsPage(
           initialContainer: _lokiFilterContainer,
-          activeProfile: _state.activeSreProfile,
         );
       case 11:
-        if (_state.activeSreProfile == 'enterprise-elk') {
-          return SreFeatureAdaptivePage(
-            featureName: 'Network Bandwidth & Traffic Monitor',
-            featureIcon: Icons.network_check,
-            activeProfileId: _state.activeSreProfile,
-            onSwitchedProfile: _fetchData,
-            onBackToOverview: () => _selectDestination(0),
-          );
-        }
         return _networkPage;
       case 12:
-        if (_state.activeSreProfile == 'enterprise-elk') {
-          return OpenSearchTracesPage(
-            onSwitchedProfile: _fetchData,
-          );
-        }
         return _jaegerPage;
       case 13:
         return _scopePage;

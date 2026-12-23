@@ -31,7 +31,7 @@ const (
 	VolGrafanaData    = "gbnt-monitor-grafana-data"
 )
 
-// AllContainers returns all monitoring container names across all supported SRE profiles.
+// AllContainers returns all standard monitoring container names.
 func AllContainers() []string {
 	return []string{
 		CadvisorName,
@@ -41,18 +41,10 @@ func AllContainers() []string {
 		PromtailName,
 		GrafanaName,
 		JaegerName,
-		"gbnt-monitor-victoriametrics",
-		"gbnt-monitor-victorialogs",
-		"gbnt-monitor-fluentbit",
-		"gbnt-monitor-clickhouse",
-		"gbnt-monitor-otel-collector",
-		"gbnt-monitor-opensearch",
-		"gbnt-monitor-opensearch-dashboards",
-		"gbnt-monitor-vector-forwarder",
 	}
 }
 
-// AllVolumes returns all monitoring volume names across all supported SRE profiles.
+// AllVolumes returns all standard monitoring volume names.
 func AllVolumes() []string {
 	return []string{
 		VolPrometheus,
@@ -62,10 +54,6 @@ func AllVolumes() []string {
 		VolGrafanaProv,
 		VolPrometheusData,
 		VolGrafanaData,
-		"gbnt-monitor-vm-data",
-		"gbnt-monitor-vl-data",
-		"gbnt-monitor-clickhouse-data",
-		"gbnt-monitor-opensearch-data",
 	}
 }
 
@@ -220,23 +208,9 @@ func StopAll() {
 	RemoveNetwork()
 }
 
-// IsRunning checks if the monitoring stack for the active profile is currently running.
+// IsRunning checks if the monitoring stack is currently running.
 func IsRunning() bool {
-	profileID := GetActiveProfile()
-	var checkContainer string
-	switch profileID {
-	case "enterprise-elk":
-		checkContainer = "gbnt-monitor-opensearch"
-	case "ultra-light":
-		checkContainer = "gbnt-monitor-victoriametrics"
-	case "unified-otel":
-		checkContainer = "gbnt-monitor-clickhouse"
-	case "external-saas":
-		checkContainer = "gbnt-monitor-vector-forwarder"
-	default:
-		checkContainer = GrafanaName
-	}
-	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Running}}", checkContainer).Output()
+	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Running}}", GrafanaName).Output()
 	if err != nil {
 		return false
 	}

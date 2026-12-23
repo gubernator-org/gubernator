@@ -274,6 +274,10 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
                       _buildAdaptiveTabPill('Security & WAF', 'security', Icons.security, const Color(0xFFEC4899), blocksMap['security']?.isPresent ?? false, theme, isDark),
                       _buildAdaptiveTabPill('Placement & LB', 'nodes', Icons.alt_route, const Color(0xFF06B6D4), blocksMap['nodes']?.isPresent ?? false, theme, isDark),
                       _buildAdaptiveTabPill('Storage', 'storage', Icons.storage, const Color(0xFFF97316), blocksMap['storage']?.isPresent ?? false, theme, isDark),
+                      _buildAdaptiveTabPill('Rollout', 'rollout', Icons.swap_horiz, const Color(0xFF10B981), val.text.contains('gbnt.deploy.'), theme, isDark),
+                      _buildAdaptiveTabPill('Git Volumes', 'gitvol', Icons.cloud_sync, const Color(0xFF3B82F6), val.text.contains('gbnt.git.'), theme, isDark),
+                      if (widget.state.modules.secretsEnabled)
+                        _buildAdaptiveTabPill('Secrets', 'secrets', Icons.enhanced_encryption, const Color(0xFF10B981), val.text.contains('gbnt.secret') || val.text.contains(r'${secret:'), theme, isDark),
                       _buildAdaptiveTabPill('Templates', 'templates', Icons.dashboard_customize, const Color(0xFFEAB308), false, theme, isDark),
                     ],
                   ),
@@ -291,6 +295,9 @@ extension _ComposeCopilotExt on _ComposeStudioPageState {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (_activeCopilotTab == 'rollout') _buildRolloutCopilotTab(theme, isDark),
+                if (_activeCopilotTab == 'gitvol') _buildGitVolumesCopilotTab(theme, isDark),
+                if (_activeCopilotTab == 'secrets' && widget.state.modules.secretsEnabled) _buildSecretsCopilotTab(theme, isDark),
                 if (_activeCopilotTab == 'autoscale') ...[
                   const Text('Autoscaling Engine (GPU & CPU)', style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 6),

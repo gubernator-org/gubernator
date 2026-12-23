@@ -21,6 +21,8 @@ import '../../widgets/save_pc_stack_dialog.dart';
 part 'compose_studio/compose_templates_part.dart';
 part 'compose_studio/compose_copilot_part.dart';
 part 'compose_studio/compose_blocks_navigator_part.dart';
+part 'compose_studio/compose_rollout_git_part.dart';
+part 'compose_studio/compose_secrets_part.dart';
 
 
 class _ComposeBlockSegment {
@@ -104,6 +106,56 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
   String _customReserveCpu = '0.25';
   String _customReserveRam = '128M';
 
+  // Rollout / Zero-Downtime Copilot State
+  String _rolloutStrategy = 'blue-green';
+  String _rolloutHealthUri = '/health';
+  String _rolloutDrainGrace = '10s';
+  bool _rolloutKeepStandby = true;
+  bool _rolloutAutoPromote = true;
+  String _rolloutBatchSize = '1';
+  String _rolloutFailureAction = 'rollback';
+
+  // Git-Backed Volumes Copilot State
+  List<models.GitCredentialModel> _gitCreds = [];
+  final TextEditingController _gitRepoCtrl = TextEditingController();
+  final TextEditingController _gitBranchCtrl = TextEditingController(text: 'main');
+  final TextEditingController _gitSubpathCtrl = TextEditingController();
+  final TextEditingController _gitHostPathCtrl = TextEditingController(text: '/var/contenedores/my-app/www');
+  final TextEditingController _gitContainerPathCtrl = TextEditingController(text: '/usr/share/nginx/html');
+  final TextEditingController _gitIntervalCtrl = TextEditingController(text: '5m');
+  final TextEditingController _gitPostReloadCtrl = TextEditingController(text: 'nginx -s reload');
+  String _gitAuthAlias = '';
+  String _gitStrategy = 'release-dir';
+  String _gitSyncMode = 'on-deploy';
+  bool _gitTesting = false;
+  String _gitTestResult = '';
+
+  Future<void> _loadGitCredentialsForStudio() async {
+    final creds = await ApiService.fetchGitCredentials();
+    if (mounted) {
+      setState(() => _gitCreds = creds);
+    }
+  }
+
+  List<models.PraetorianSecret> _studioSecrets = [];
+  bool _studioSecretsLoading = false;
+
+  Future<void> _loadStudioSecrets() async {
+    if (!widget.state.modules.secretsEnabled || !mounted) return;
+    setState(() => _studioSecretsLoading = true);
+    try {
+      final list = await ApiService.listPraetorianSecrets();
+      if (mounted) {
+        setState(() {
+          _studioSecrets = list;
+          _studioSecretsLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _studioSecretsLoading = false);
+    }
+  }
+
 
 
   final FocusNode _editorFocusNode = FocusNode();
@@ -173,6 +225,10 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
   void initState() {
     super.initState();
     _loadCoreDNSInfo();
+    _loadGitCredentialsForStudio();
+    if (widget.state.modules.secretsEnabled) {
+      _loadStudioSecrets();
+    }
     _originalYaml = _defaultTemplate;
     _codeController = GbntCodeController(
       text: _defaultTemplate,
@@ -584,6 +640,13 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
     _codeController.removeListener(_onCodeChanged);
     _codeController.dispose();
     _nameController.dispose();
+    _gitRepoCtrl.dispose();
+    _gitBranchCtrl.dispose();
+    _gitSubpathCtrl.dispose();
+    _gitHostPathCtrl.dispose();
+    _gitContainerPathCtrl.dispose();
+    _gitIntervalCtrl.dispose();
+    _gitPostReloadCtrl.dispose();
     _editorFocusNode.dispose();
     super.dispose();
   }
@@ -1350,6 +1413,7 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
                       // Suggestion Bar
                       ComposeSuggestionBar(
                         controller: _codeController,
+                        secretsEnabled: widget.state.modules.secretsEnabled,
                         onSnippetInserted: (label) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(

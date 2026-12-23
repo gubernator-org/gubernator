@@ -31,34 +31,10 @@ var workerMonitorServices = []monitorService{
 	{Name: "promtail", ContainerName: PromtailName, Image: "grafana/promtail:latest", Ports: []string{}},
 }
 
-// RegisterInDB registers the active SRE monitoring containers as special stacks in the
-// Gubernator database so they appear in the Flutter dashboard (Manager + Workers).
-func RegisterInDB(database *gorm.DB) error {
-	if database == nil {
-		return nil
-	}
-	activeID := GetActiveProfile()
-	profile := GetProfileByID(activeID)
-	if profile == nil {
-		for _, p := range predefinedProfiles {
-			if p.ID == DefaultProfileID {
-				profile = &p
-				break
-			}
-		}
-	}
-	if profile == nil && len(predefinedProfiles) > 0 {
-		profile = &predefinedProfiles[0]
-	}
-	if profile != nil {
-		return RegisterInDBWithProfile(database, *profile)
-	}
-	return nil
-}
-
-// RegisterInDBWithProfile registers the given SRE profile containers into the DB cleanly,
+// RegisterInDB registers the SRE monitoring containers as special stacks in the
+// Gubernator database so they appear in the Flutter dashboard (Manager + Workers),
 // removing any duplicate or orphaned legacy tasks, setting correct ports and container IPs.
-func RegisterInDBWithProfile(database *gorm.DB, profile SREProfile) error {
+func RegisterInDB(database *gorm.DB) error {
 	if database == nil {
 		return nil
 	}
@@ -74,12 +50,13 @@ func RegisterInDBWithProfile(database *gorm.DB, profile SREProfile) error {
 
 	// 2) Register or update Manager SRE Stack
 	var existingMgrStack db.Stack
-	stackDisplayName := fmt.Sprintf("[SRE] Monitor — %s", profile.Name)
+	const stackDisplayName = "[SRE] Monitor"
+	const composeSummary = "# Managed by Gubernator SRE Engine\n# Prometheus + Loki + Promtail + Grafana + Jaeger + cAdvisor + Node Exporter"
 	if err := database.First(&existingMgrStack, "id = ?", SREStackID).Error; err != nil {
 		managerStack := db.Stack{
 			ID:             SREStackID,
 			Name:           stackDisplayName,
-			RawComposeFile: fmt.Sprintf("# Managed by Gubernator SRE Engine\n# Profile: %s (%s)\n# %s", profile.ID, profile.Name, profile.Subtitle),
+			RawComposeFile: composeSummary,
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		}
@@ -87,16 +64,16 @@ func RegisterInDBWithProfile(database *gorm.DB, profile SREProfile) error {
 	} else {
 		database.Model(&existingMgrStack).Updates(map[string]interface{}{
 			"name":             stackDisplayName,
-			"raw_compose_file": fmt.Sprintf("# Managed by Gubernator SRE Engine\n# Profile: %s (%s)\n# %s", profile.ID, profile.Name, profile.Subtitle),
+			"raw_compose_file": composeSummary,
 			"updated_at":       now,
 		})
 	}
 
-	// 3) Register / update canonical services and tasks for this profile
+	// 3) Register / update canonical services and tasks for the standard SRE stack
 	activeServiceIDs := make(map[string]bool)
 	activeTaskIDs := make(map[string]bool)
 
-	for _, cName := range profile.Containers {
+	for _, cName := range AllContainers() {
 		meta := getMonitorServiceMeta(cName)
 		serviceID := "sre-svc-mgr-" + meta.Name
 		taskID := "sre-task-mgr-" + meta.Name
@@ -201,7 +178,7 @@ func RegisterInDBWithProfile(database *gorm.DB, profile SREProfile) error {
 		RegisterScopeStackInDB(database)
 	}
 
-	fmt.Printf("📋 Manager SRE stack [%s] and Worker stacks synced in database (clean 1-to-1 registration).\n", profile.Name)
+	fmt.Println("📋 Manager SRE stack and Worker stacks synced in database (clean 1-to-1 registration).")
 	return nil
 }
 
@@ -546,7 +523,7 @@ func getLiveContainerPorts(name string) []string {
 }
 
 // getMonitorServiceMeta returns standard service metadata (clean name, image, default ports)
-// for any monitoring container across all SRE profiles.
+// for any container in the standard SRE monitoring stack.
 func getMonitorServiceMeta(cName string) monitorService {
 	switch cName {
 	case CadvisorName:
@@ -563,20 +540,6 @@ func getMonitorServiceMeta(cName string) monitorService {
 		return monitorService{Name: "grafana", ContainerName: GrafanaName, Image: "grafana/grafana:latest", Ports: []string{"3000:3000"}}
 	case JaegerName:
 		return monitorService{Name: "jaeger", ContainerName: JaegerName, Image: "jaegertracing/all-in-one:latest", Ports: []string{"4317:4317", "4318:4318", "16686:16686"}}
-	case "gbnt-monitor-victoriametrics":
-		return monitorService{Name: "victoriametrics", ContainerName: cName, Image: "victoriametrics/victoria-metrics:latest", Ports: []string{"8428:8428"}}
-	case "gbnt-monitor-victorialogs":
-		return monitorService{Name: "victorialogs", ContainerName: cName, Image: "victoriametrics/victoria-logs:latest", Ports: []string{"9428:9428"}}
-	case "gbnt-monitor-fluentbit":
-		return monitorService{Name: "fluentbit", ContainerName: cName, Image: "fluent/fluent-bit:latest", Ports: []string{}}
-	case "gbnt-monitor-clickhouse":
-		return monitorService{Name: "clickhouse", ContainerName: cName, Image: "clickhouse/clickhouse-server:latest", Ports: []string{"8123:8123", "9000:9000"}}
-	case "gbnt-monitor-otel-collector":
-		return monitorService{Name: "otel-collector", ContainerName: cName, Image: "otel/opentelemetry-collector-contrib:latest", Ports: []string{"4317:4317", "4318:4318"}}
-	case "gbnt-monitor-opensearch":
-		return monitorService{Name: "opensearch", ContainerName: cName, Image: "opensearchproject/opensearch:latest", Ports: []string{"9200:9200"}}
-	case "gbnt-monitor-vector-forwarder":
-		return monitorService{Name: "vector-forwarder", ContainerName: cName, Image: "timberio/vector:latest-alpine", Ports: []string{}}
 	default:
 		clean := strings.TrimPrefix(cName, "gbnt-monitor-")
 		clean = strings.TrimPrefix(clean, "gbnt-")

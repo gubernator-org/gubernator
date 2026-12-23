@@ -23,8 +23,11 @@ import (
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/ebpf"
 	"github.com/gubernator-org/gubernator/internal/examples"
+	"github.com/gubernator-org/gubernator/internal/gitsync"
+	"github.com/gubernator-org/gubernator/internal/ha"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 	"github.com/gubernator-org/gubernator/internal/nodemanager"
+	"github.com/gubernator-org/gubernator/internal/secrets"
 	"github.com/gubernator-org/gubernator/internal/security"
 	"github.com/gubernator-org/gubernator/internal/slo"
 	"github.com/gubernator-org/gubernator/internal/sshkeys"
@@ -95,6 +98,7 @@ func Start(ctx context.Context) error {
 	go StartSelfHealingWatchdog(ctx)
 	go timesync.StartWatchdog(ctx)
 	go security.StartComplianceWatchdog(ctx, db.GetDB())
+	go gitsync.StartGitPoller(ctx)
 	ebpf.GetEngine()
 
 	// Auto-deploy SRE Monitoring Stack if GBNT_MONITOR=true
@@ -116,16 +120,43 @@ func Start(ctx context.Context) error {
 			if webPass == "" {
 				webPass = "admin"
 			}
-			activeProfile := monitor.GetActiveProfile()
-			if envProfile := os.Getenv("GBNT_SRE_PROFILE"); envProfile != "" {
-				activeProfile = envProfile
+			if err := monitor.WriteConfigs(nil); err != nil {
+				fmt.Printf("❌ SRE Monitor: failed to write configs: %v\n", err)
+				return
 			}
-			if err := monitor.SwitchProfile(activeProfile, webUser, webPass); err != nil {
-				fmt.Printf("❌ SRE Monitor: deployment of profile %s failed: %v\n", activeProfile, err)
+			if err := monitor.DeployManagerStack(webUser, webPass); err != nil {
+				fmt.Printf("❌ SRE Monitor: deployment failed: %v\n", err)
+				return
+			}
+			if db.DB != nil {
+				_ = monitor.RegisterInDB(db.DB)
+			}
+			aqueducts.GenerateHostsFile()
+			fmt.Println("\n✅ SRE Monitoring Stack auto-deployed successfully!")
+		}()
+	}
+
+	// Auto-start The Praetorian Guard (OpenBao) if previously enabled in ClusterConfig
+	if db.IsModuleSecretsEnabled() {
+		go func() {
+			time.Sleep(4 * time.Second)
+			if err := secrets.EnableVault(); err != nil {
+				slog.Warn("praetorian guard: auto-start failed", "err", err)
 				return
 			}
 			aqueducts.GenerateHostsFile()
-			fmt.Printf("\n✅ SRE Monitoring Stack [%s] auto-deployed successfully!\n", activeProfile)
+			aqueducts.GenerateCaddyfile()
+		}()
+	}
+
+	// Auto-start The Senate (embedded HashiCorp Raft HA) if enabled in DB or env
+	haEnv := strings.ToLower(strings.TrimSpace(os.Getenv("GBNT_HA_ENABLED")))
+	if db.IsModuleHAEnabled() || haEnv == "true" || haEnv == "1" {
+		go func() {
+			time.Sleep(2 * time.Second)
+			if err := ha.StartDefaultSenate(); err != nil {
+				slog.Warn("the senate: auto-start failed", "err", err)
+			}
 		}()
 	}
 
@@ -208,10 +239,32 @@ func Start(ctx context.Context) error {
 			stack.POST("/:id/start", StackStartHandler)
 			stack.POST("/:id/reconcile", StackReconcileHandler)
 			stack.POST("/:id/migrate", StackMigrateHandler)
+			stack.GET("/:id/revisions", StackRevisionsHandler)
+			stack.GET("/:id/revisions/:rev", StackRevisionDetailHandler)
+			stack.POST("/:id/rollback", StackRollbackHandler)
+			stack.POST("/:id/rollforward", StackRollforwardHandler)
+			stack.POST("/:id/promote", StackPromoteHandler)
+			stack.POST("/:id/abort", StackAbortRolloutHandler)
+			stack.POST("/:id/prune-standby", StackPruneStandbyHandler)
+			stack.GET("/:id/rollout-status", StackRolloutStatusHandler)
+			stack.GET("/:id/updates", StackUpdatesHandler)
+			stack.POST("/:id/update", StackUpdateApplyHandler)
+			stack.POST("/:id/git-config", StackGitConfigHandler)
+			stack.POST("/:id/git-sync", StackGitSyncHandler)
 			stack.GET("/server-files", StackServerFilesHandler)
 			stack.GET("/server-file", StackServerFileReadHandler)
 			stack.POST("/server-deploy", StackServerDeployHandler)
 			stack.POST("/server-save", StackServerSaveHandler)
+		}
+		// Webhook endpoint authenticated via HMAC signature matching stack.WebhookSecret
+		v1.POST("/stack/:id/webhook", StackWebhookHandler)
+
+		gitGroup := v1.Group("/git", authMiddleware)
+		{
+			gitGroup.GET("/credentials", GitCredentialsListHandler)
+			gitGroup.POST("/credentials", GitCredentialCreateHandler)
+			gitGroup.DELETE("/credentials/:id", GitCredentialDeleteHandler)
+			gitGroup.POST("/test", GitTestConnectionHandler)
 		}
 
 		examplesGroup := v1.Group("/examples", authMiddleware)
@@ -353,6 +406,12 @@ func Start(ctx context.Context) error {
 			securityRoute.POST("/owasp/compose-harden", SecurityOWASPComposeHardenHandler)
 			securityRoute.POST("/owasp/remediate/:id", SecurityOWASPRemediateHandler)
 			securityRoute.POST("/owasp/remediate-all", SecurityOWASPRemediateAllHandler)
+			securityRoute.GET("/pcidss/status", SecurityPCIDSSStatusHandler)
+			securityRoute.GET("/pcidss/report", SecurityPCIDSSReportHandler)
+			securityRoute.GET("/soc2/status", SecuritySOC2StatusHandler)
+			securityRoute.GET("/soc2/report", SecuritySOC2ReportHandler)
+			securityRoute.POST("/compliance/remediate", SecurityComplianceRemediateHandler)
+			securityRoute.POST("/compliance/remediate-all", SecurityComplianceRemediateAllHandler)
 			securityRoute.GET("/siem", SecuritySIEMConfigHandler)
 			securityRoute.GET("/siem/status", SecuritySIEMStatusHandler)
 			securityRoute.POST("/siem", SecuritySIEMUpdateHandler)
@@ -367,6 +426,49 @@ func Start(ctx context.Context) error {
 			imagesRoute.POST("/prune", ImagePruneHandler)
 			imagesRoute.POST("/build", ImageBuildHandler)
 			imagesRoute.POST("/distribute", ImageDistributeHandler)
+			imagesRoute.POST("/upload", ImageUploadHandler)
+			imagesRoute.GET("/export", ImageExportHandler)
+			imagesRoute.POST("/pull", ImagePullHandler)
+			imagesRoute.POST("/push", ImagePushHandler)
+		}
+
+		regRoute := v1.Group("/registries", authMiddleware)
+		{
+			regRoute.GET("", RegistryListHandler)
+			regRoute.POST("", RegistryCreateHandler)
+			regRoute.DELETE("/:id", RegistryDeleteHandler)
+			regRoute.POST("/test", RegistryTestRawHandler)
+			regRoute.POST("/:id/test", RegistryTestByIDHandler)
+			regRoute.POST("/:id/sync", RegistrySyncHandler)
+			regRoute.GET("/:id/catalog", RegistryCatalogHandler)
+			regRoute.POST("/deploy-local", RegistryDeployLocalHandler)
+		}
+
+		modulesRoute := v1.Group("/modules", authMiddleware)
+		{
+			modulesRoute.GET("", ModulesListHandler)
+			modulesRoute.POST("/:id/toggle", ModuleToggleHandler)
+		}
+
+		secretsRoute := v1.Group("/secrets", authMiddleware)
+		{
+			secretsRoute.GET("", SecretsListHandler)
+			secretsRoute.POST("", SecretUpsertHandler)
+			secretsRoute.DELETE("/:id", SecretDeleteHandler)
+			secretsRoute.GET("/vault/status", SecretsVaultStatusHandler)
+			secretsRoute.POST("/vault/sync", SecretsVaultSyncHandler)
+			secretsRoute.GET("/vault/token", SecretsVaultTokenHandler)
+		}
+
+		haRoute := v1.Group("/ha", authMiddleware)
+		{
+			haRoute.GET("/status", HAStatusHandler)
+			haRoute.POST("/join", HAJoinHandler)
+			haRoute.POST("/promote/:id", HAPromoteHandler)
+			haRoute.POST("/demote/:id", HADemoteHandler)
+			haRoute.POST("/failover", HAFailoverHandler)
+			haRoute.POST("/snapshot", HASnapshotHandler)
+			haRoute.POST("/recover-single", HARecoverSingleHandler)
 		}
 
 		ebpfRoute := v1.Group("/ebpf", authMiddleware)

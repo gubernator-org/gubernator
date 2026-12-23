@@ -207,6 +207,6 @@ While `./gbnt serve` is running, access:
 
 ## Current Development State
 
-> Gubernator **v2.93.1** — Production-grade multi-host container orchestration with built-in SRE Observability Stack, Enterprise Directory, and Multi-Standard Compliance Suite.
+> Gubernator **v5.3.4** — Production-grade multi-host container orchestrator featuring Dual-Runtime Docker/Unikernels, Zero-Downtime Rollouts, built-in SRE Observability Stack, Enterprise Directory, and Multi-Standard Compliance Suite.
 
-**[View the complete Roadmap](roadmap.md)**
+**[View all Releases & Changelogs on GitHub](https://github.com/gubernator-org/gubernator/releases)**

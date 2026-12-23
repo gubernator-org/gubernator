@@ -100,6 +100,15 @@ class StackModel {
   final String rawComposeFile;
   final String nodeId;
   final String runtime;
+  final int currentRevision;
+  final int latestRevision;
+  final String activeSlot;
+  final String rolloutStatus;
+  final String rolloutMessage;
+  final String previewHost;
+  final String gitComposeRepo;
+  final String gitComposeBranch;
+  final String gitComposePath;
   final String createdAt;
 
   StackModel({
@@ -108,6 +117,15 @@ class StackModel {
     this.rawComposeFile = '',
     this.nodeId = '',
     this.runtime = 'docker',
+    this.currentRevision = 0,
+    this.latestRevision = 0,
+    this.activeSlot = '',
+    this.rolloutStatus = 'idle',
+    this.rolloutMessage = '',
+    this.previewHost = '',
+    this.gitComposeRepo = '',
+    this.gitComposeBranch = '',
+    this.gitComposePath = '',
     this.createdAt = '',
   });
 
@@ -118,9 +136,30 @@ class StackModel {
       rawComposeFile: json['raw_compose_file'] ?? '',
       nodeId: json['node_id'] ?? '',
       runtime: RuntimeCapabilities.normalize(json['runtime']?.toString()),
+      currentRevision: (json['current_revision'] as num?)?.toInt() ?? 0,
+      latestRevision: (json['latest_revision'] as num?)?.toInt() ?? 0,
+      activeSlot: json['active_slot']?.toString() ?? '',
+      rolloutStatus: (json['rollout_status']?.toString().isNotEmpty == true)
+          ? json['rollout_status'].toString()
+          : 'idle',
+      rolloutMessage: json['rollout_message']?.toString() ?? '',
+      previewHost: json['preview_host']?.toString() ?? '',
+      gitComposeRepo: json['git_compose_repo']?.toString() ?? '',
+      gitComposeBranch: json['git_compose_branch']?.toString() ?? '',
+      gitComposePath: json['git_compose_path']?.toString() ?? '',
       createdAt: json['created_at'] ?? '',
     );
   }
+
+  bool get canRollback => currentRevision > 1;
+  bool get canRollforward => currentRevision > 0 && currentRevision < latestRevision;
+  bool get hasGitVolumes => rawComposeFile.contains('gbnt.git.');
+  bool get isAwaitingPromotion => rolloutStatus == 'awaiting_promotion';
+  bool get isRollingOut =>
+      rolloutStatus == 'in_progress' ||
+      rolloutStatus == 'verifying' ||
+      rolloutStatus == 'switching' ||
+      rolloutStatus == 'draining';
 
   bool get isDocker => runtime == 'docker';
   bool get isUnikernel => runtime == 'unikernel';
@@ -299,6 +338,9 @@ class Task {
   final String nodeId;
   final String runtime;
   final String status;
+  final int revision;
+  final String slot;
+  final String trafficState;
   final String containerName;
   final String containerIp;
   final String cpuLimit;
@@ -316,6 +358,9 @@ class Task {
     required this.nodeId,
     this.runtime = 'docker',
     required this.status,
+    this.revision = 0,
+    this.slot = '',
+    this.trafficState = 'serving',
     this.containerName = '',
     this.containerIp = '',
     this.cpuLimit = '',
@@ -335,6 +380,11 @@ class Task {
       nodeId: json['node_id'] ?? '',
       runtime: RuntimeCapabilities.normalize(json['runtime']?.toString()),
       status: json['status'] ?? '',
+      revision: (json['revision'] as num?)?.toInt() ?? 0,
+      slot: json['slot']?.toString() ?? '',
+      trafficState: (json['traffic_state']?.toString().isNotEmpty == true)
+          ? json['traffic_state'].toString()
+          : 'serving',
       containerName: json['container_name'] ?? '',
       containerIp: json['container_ip'] ?? '',
       cpuLimit: json['cpu_limit'] ?? '',
@@ -349,6 +399,156 @@ class Task {
   }
 
   bool get isUnikernel => runtime == 'unikernel';
+  bool get isStandby => trafficState == 'standby';
+  bool get isPreview => trafficState == 'preview';
+}
+
+class GitVolumeSnapshotModel {
+  final String service;
+  final String repo;
+  final String branch;
+  final String path;
+  final String subpath;
+  final String strategy;
+  final String commitSha;
+  final String commitMsg;
+  final String author;
+  final String releasePath;
+  final String syncedAt;
+
+  GitVolumeSnapshotModel({
+    required this.service,
+    required this.repo,
+    required this.branch,
+    required this.path,
+    this.subpath = '',
+    this.strategy = 'release-dir',
+    required this.commitSha,
+    this.commitMsg = '',
+    this.author = '',
+    this.releasePath = '',
+    this.syncedAt = '',
+  });
+
+  factory GitVolumeSnapshotModel.fromJson(Map<String, dynamic> json) {
+    return GitVolumeSnapshotModel(
+      service: json['service']?.toString() ?? '',
+      repo: json['repo']?.toString() ?? '',
+      branch: json['branch']?.toString() ?? 'main',
+      path: json['path']?.toString() ?? '',
+      subpath: json['subpath']?.toString() ?? '',
+      strategy: json['strategy']?.toString() ?? 'release-dir',
+      commitSha: json['commit_sha']?.toString() ?? '',
+      commitMsg: json['commit_msg']?.toString() ?? '',
+      author: json['author']?.toString() ?? '',
+      releasePath: json['release_path']?.toString() ?? '',
+      syncedAt: json['synced_at']?.toString() ?? '',
+    );
+  }
+
+  String get shortSha => commitSha.length >= 7 ? commitSha.substring(0, 7) : commitSha;
+}
+
+class StackRevisionModel {
+  final String id;
+  final String stackId;
+  final String stackName;
+  final int revisionNumber;
+  final int parentRevision;
+  final String composeRaw;
+  final String composeSha256;
+  final Map<String, String> imageDigests;
+  final List<GitVolumeSnapshotModel> gitSnapshots;
+  final String strategy;
+  final String slot;
+  final String status;
+  final String triggerSource;
+  final String actor;
+  final String changeNote;
+  final String createdAt;
+
+  StackRevisionModel({
+    required this.id,
+    required this.stackId,
+    required this.stackName,
+    required this.revisionNumber,
+    this.parentRevision = 0,
+    this.composeRaw = '',
+    this.composeSha256 = '',
+    this.imageDigests = const {},
+    this.gitSnapshots = const [],
+    this.strategy = '',
+    this.slot = '',
+    this.status = 'active',
+    this.triggerSource = '',
+    this.actor = '',
+    this.changeNote = '',
+    this.createdAt = '',
+  });
+
+  factory StackRevisionModel.fromJson(Map<String, dynamic> json) {
+    final imgs = <String, String>{};
+    if (json['image_digests'] is Map) {
+      (json['image_digests'] as Map).forEach((k, v) {
+        imgs[k.toString()] = v?.toString() ?? '';
+      });
+    }
+    final snaps = <GitVolumeSnapshotModel>[];
+    if (json['git_snapshots'] is List) {
+      for (final item in (json['git_snapshots'] as List)) {
+        if (item is Map<String, dynamic>) {
+          snaps.add(GitVolumeSnapshotModel.fromJson(item));
+        }
+      }
+    }
+    return StackRevisionModel(
+      id: json['id']?.toString() ?? '',
+      stackId: json['stack_id']?.toString() ?? '',
+      stackName: json['stack_name']?.toString() ?? '',
+      revisionNumber: (json['revision_number'] as num?)?.toInt() ?? 0,
+      parentRevision: (json['parent_revision'] as num?)?.toInt() ?? 0,
+      composeRaw: json['compose_raw']?.toString() ?? '',
+      composeSha256: json['compose_sha256']?.toString() ?? '',
+      imageDigests: imgs,
+      gitSnapshots: snaps,
+      strategy: json['strategy']?.toString() ?? '',
+      slot: json['slot']?.toString() ?? '',
+      status: json['status']?.toString() ?? '',
+      triggerSource: json['trigger_source']?.toString() ?? '',
+      actor: json['actor']?.toString() ?? '',
+      changeNote: json['change_note']?.toString() ?? '',
+      createdAt: json['created_at']?.toString() ?? '',
+    );
+  }
+}
+
+class GitCredentialModel {
+  final String id;
+  final String name;
+  final String authType;
+  final String username;
+  final String secretHint;
+  final String createdAt;
+
+  GitCredentialModel({
+    required this.id,
+    required this.name,
+    required this.authType,
+    this.username = '',
+    this.secretHint = '',
+    this.createdAt = '',
+  });
+
+  factory GitCredentialModel.fromJson(Map<String, dynamic> json) {
+    return GitCredentialModel(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      authType: json['auth_type']?.toString() ?? 'https_token',
+      username: json['username']?.toString() ?? '',
+      secretHint: json['secret_hint']?.toString() ?? '',
+      createdAt: json['created_at']?.toString() ?? '',
+    );
+  }
 }
 
 class DnsRecord {
@@ -386,7 +586,7 @@ class DashboardState {
   final String latestVersion;
   final String releaseNotes;
   final String releaseUrl;
-  final String activeSreProfile;
+  final ClusterModulesState modules;
   final UserSession? currentUser;
 
   DashboardState({
@@ -398,7 +598,6 @@ class DashboardState {
     this.monitorRunning = false,
     this.caddyStatus = 'not running',
     this.caddyfile = '',
-    this.activeSreProfile = 'cloud-native',
     this.version = 'dev',
     this.clusterDomain = 'gbnt.local',
     this.clusterJoinToken = '',
@@ -408,6 +607,7 @@ class DashboardState {
     this.latestVersion = '',
     this.releaseNotes = '',
     this.releaseUrl = '',
+    this.modules = const ClusterModulesState(),
     this.currentUser,
   });
 
@@ -431,7 +631,6 @@ class DashboardState {
       monitorRunning: json['monitor_running'] ?? false,
       caddyStatus: json['caddy_status'] ?? 'not running',
       caddyfile: json['caddyfile'] ?? '',
-      activeSreProfile: json['active_sre_profile'] ?? 'cloud-native',
       version: json['version'] ?? 'dev',
       clusterDomain: json['cluster_domain'] ?? 'gbnt.local',
       clusterJoinToken: json['cluster_join_token'] ?? '',
@@ -441,6 +640,9 @@ class DashboardState {
       latestVersion: json['latest_version'] ?? '',
       releaseNotes: json['release_notes'] ?? '',
       releaseUrl: json['release_url'] ?? '',
+      modules: json['modules'] is Map<String, dynamic>
+          ? ClusterModulesState.fromJson(json['modules'] as Map<String, dynamic>)
+          : const ClusterModulesState(),
       currentUser: json['current_user'] != null ? UserSession.fromJson(json['current_user']) : null,
     );
   }
@@ -741,4 +943,188 @@ class DeployStackResult {
     this.remappedCompose,
     this.stackId,
   });
+}
+
+/// Optional enterprise cluster modules state (all default to OFF).
+class ClusterModulesState {
+  final bool secretsEnabled;
+  final bool compliancePackEnabled;
+  final bool haEnabled;
+  final bool haRunning;
+  final String haRole;
+  final bool vaultRunning;
+  final String vaultUrl;
+  final String vaultDns;
+  final String vaultContainerIp;
+  final int secretCount;
+  final int nodeCount;
+  final bool haEligible;
+  final bool haRecommended;
+
+  const ClusterModulesState({
+    this.secretsEnabled = false,
+    this.compliancePackEnabled = false,
+    this.haEnabled = false,
+    this.haRunning = false,
+    this.haRole = 'Stopped',
+    this.vaultRunning = false,
+    this.vaultUrl = 'https://vault.gbnt.local',
+    this.vaultDns = 'vault.gbnt.local:8200',
+    this.vaultContainerIp = '',
+    this.secretCount = 0,
+    this.nodeCount = 0,
+    this.haEligible = false,
+    this.haRecommended = false,
+  });
+
+  factory ClusterModulesState.fromJson(Map<String, dynamic> json) {
+    return ClusterModulesState(
+      secretsEnabled: json['secrets_enabled'] == true,
+      compliancePackEnabled: json['compliance_pack_enabled'] == true,
+      haEnabled: json['ha_enabled'] == true,
+      haRunning: json['ha_running'] == true,
+      haRole: json['ha_role']?.toString() ?? 'Stopped',
+      vaultRunning: json['vault_running'] == true,
+      vaultUrl: json['vault_url']?.toString() ?? 'https://vault.gbnt.local',
+      vaultDns: json['vault_dns']?.toString() ?? 'vault.gbnt.local:8200',
+      vaultContainerIp: json['vault_container_ip']?.toString() ?? '',
+      secretCount: (json['secret_count'] as num?)?.toInt() ?? 0,
+      nodeCount: (json['node_count'] as num?)?.toInt() ?? 0,
+      haEligible: json['ha_eligible'] == true,
+      haRecommended: json['ha_recommended'] == true,
+    );
+  }
+}
+
+/// Encrypted secret metadata managed by The Praetorian Guard (never contains plaintext).
+class PraetorianSecret {
+  final String id;
+  final String name;
+  final String description;
+  final String scope;
+  final String valueHint;
+  final int version;
+  final bool syncedToBao;
+  final String createdBy;
+  final String updatedAt;
+
+  const PraetorianSecret({
+    required this.id,
+    required this.name,
+    this.description = '',
+    this.scope = 'global',
+    this.valueHint = '****',
+    this.version = 1,
+    this.syncedToBao = false,
+    this.createdBy = '',
+    this.updatedAt = '',
+  });
+
+  factory PraetorianSecret.fromJson(Map<String, dynamic> json) {
+    return PraetorianSecret(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      scope: json['scope']?.toString() ?? 'global',
+      valueHint: json['value_hint']?.toString() ?? '****',
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      syncedToBao: json['synced_to_bao'] == true,
+      createdBy: json['created_by']?.toString() ?? '',
+      updatedAt: json['updated_at']?.toString() ?? '',
+    );
+  }
+}
+
+/// Voting/non-voting Raft peer inside The Senate (HA).
+class HAPeerModel {
+  final String id;
+  final String address;
+  final String suffrage;
+  final bool isLeader;
+
+  const HAPeerModel({
+    required this.id,
+    required this.address,
+    this.suffrage = 'Voter',
+    this.isLeader = false,
+  });
+
+  factory HAPeerModel.fromJson(Map<String, dynamic> json) {
+    return HAPeerModel(
+      id: json['id']?.toString() ?? '',
+      address: json['address']?.toString() ?? '',
+      suffrage: json['suffrage']?.toString() ?? 'Voter',
+      isLeader: json['is_leader'] == true,
+    );
+  }
+}
+
+/// Live Raft quorum and replication status of The Senate (HA).
+class HAStatusModel {
+  final bool enabled;
+  final bool running;
+  final String nodeId;
+  final String role;
+  final String leaderId;
+  final String leaderAddr;
+  final String bindAddr;
+  final String advertiseAddr;
+  final int term;
+  final int commitIndex;
+  final int appliedIndex;
+  final int appliedCount;
+  final List<HAPeerModel> peers;
+  final int activeHosts;
+  final bool haEligible;
+  final bool haRecommended;
+  final bool quorumHealthy;
+  final String warning;
+
+  const HAStatusModel({
+    this.enabled = false,
+    this.running = false,
+    this.nodeId = '',
+    this.role = 'Stopped',
+    this.leaderId = '',
+    this.leaderAddr = '',
+    this.bindAddr = '',
+    this.advertiseAddr = '',
+    this.term = 0,
+    this.commitIndex = 0,
+    this.appliedIndex = 0,
+    this.appliedCount = 0,
+    this.peers = const [],
+    this.activeHosts = 0,
+    this.haEligible = false,
+    this.haRecommended = false,
+    this.quorumHealthy = false,
+    this.warning = '',
+  });
+
+  factory HAStatusModel.fromJson(Map<String, dynamic> json) {
+    final peerList = (json['peers'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(HAPeerModel.fromJson)
+        .toList();
+    return HAStatusModel(
+      enabled: json['enabled'] == true,
+      running: json['running'] == true,
+      nodeId: json['node_id']?.toString() ?? '',
+      role: json['role']?.toString() ?? 'Stopped',
+      leaderId: json['leader_id']?.toString() ?? '',
+      leaderAddr: json['leader_addr']?.toString() ?? '',
+      bindAddr: json['bind_addr']?.toString() ?? '',
+      advertiseAddr: json['advertise_addr']?.toString() ?? '',
+      term: (json['term'] as num?)?.toInt() ?? 0,
+      commitIndex: (json['commit_index'] as num?)?.toInt() ?? 0,
+      appliedIndex: (json['applied_index'] as num?)?.toInt() ?? 0,
+      appliedCount: (json['applied_count'] as num?)?.toInt() ?? 0,
+      peers: peerList,
+      activeHosts: (json['active_hosts'] as num?)?.toInt() ?? 0,
+      haEligible: json['ha_eligible'] == true,
+      haRecommended: json['ha_recommended'] == true,
+      quorumHealthy: json['quorum_healthy'] == true,
+      warning: json['warning']?.toString() ?? '',
+    );
+  }
 }

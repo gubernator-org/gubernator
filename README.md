@@ -60,10 +60,10 @@ Visualize live traffic end-to-end across **1. Ingress / Caddy Routes** ➔ **2. 
 
 ### 🏛️ Cluster Management, Stacks & Compose Studio
 
-| Cluster Overview & SRE Profile | Legions (Stacks) & Live Containers |
+| Cluster Overview | Legions (Stacks) & Live Containers |
 | :---: | :---: |
 | ![Cluster Overview](docs/images/v3.2.6/02-overview.png) | ![Legions Stacks](docs/images/v4.1.5/legions-stacks.png) |
-| *Real-time cluster KPIs, host storage, active SRE profile, and node telemetry.* | *Deploy, scale, inspect, and manage Docker Compose stacks with clickable port links.* |
+| *Real-time cluster KPIs, host storage, and node telemetry.* | *Deploy, scale, inspect, and manage Docker Compose stacks with clickable port links.* |
 
 | Registered Centurions (Nodes & Scheduling) | Compose Studio IDE & Gubernator Copilot |
 | :---: | :---: |
@@ -639,11 +639,3 @@ Gubernator enforces continuous Go code quality, vulnerability auditing, and docu
 | **Go Vulnerability Scanner** | `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` | Audits source call stacks against the official Go Vulnerability Database. |
 
 > 📘 **Manual Oficial en Español (con capturas reales en vivo de clúster de 2 nodos):** Consulta **[`manual-gubernator-v3.2.6.md`](manual-gubernator-v3.2.6.md)**.
-
----
-
-## 🗺 Current Roadmap State
-
-Gubernator's development is divided into "Campaigns". We've completed up to **Phase 46**, including full CLI parity, Native Docker Engine execution, CoreDNS/Caddy Ingress Automation, Asymmetric Port Security, Flutter Web Dashboard, built-in SRE Monitoring Stack, Google SRE Sloth SLO Engine, Enterprise Active Directory / LDAP Authentication + RBAC (`v2.20.0`), Dedicated Loki Logs Explorer (`v2.21.0`), Multi-Distro Ansible Automation (`v2.22.0`), Multi-Cloud Terraform Suite (`v2.23.0`), Persistent Storage & Backups ("The Granaries") (`v2.24.0`), Image Security, SBOM & Cosign Signing ("The Imperial Seal") (`v2.25.0`), Dedicated Compose Studio & Copilot (`v2.27.0`), Network Mounts & `/etc/fstab` Management (`v2.28.0`), Transparent Adoption Metrics & Privacy (`v2.29.0`), GlusterFS Cluster Storage Subsystem (`v2.30.0`), Host & Cluster Disk Monitoring (`v2.31.0`), Streamlined Host-Qualified DNS (`v2.58.2`), Dynamic & Customizable Enterprise Cluster Base Domain (`v2.59.0`), and Compose Studio Persistent Selection & Infallible Hardware Key Engine (`v2.59.3`).
-
-**[View the complete Roadmap and completed features here](https://gubernator-org.github.io/gubernator/roadmap/)**

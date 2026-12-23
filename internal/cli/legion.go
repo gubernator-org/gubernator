@@ -51,6 +51,16 @@ var legionInitCmd = &cobra.Command{
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&data)
 
+		if haMode {
+			_ = os.Setenv("GBNT_HA_ENABLED", "true")
+			if raftBindAddr != "" {
+				_ = os.Setenv("GBNT_RAFT_BIND", raftBindAddr)
+			}
+			if raftAdvertiseAddr != "" {
+				_ = os.Setenv("GBNT_RAFT_ADVERTISE", raftAdvertiseAddr)
+			}
+			fmt.Println("🏛 HA Mode (The Senate) configured on Raft port :4003 (requires >= 2 hosts, 3 recommended).")
+		}
 		fmt.Println("🏛 Gubernator Legion Initialized!")
 		_ = monitor.EnsureDockerDaemonMetrics()
 		fmt.Println("\nTo add a worker to this swarm, run the following command on the worker node:")
@@ -73,10 +83,14 @@ var legionInitCmd = &cobra.Command{
 }
 
 var (
-	withExamples bool
-	joinToken    string
-	managerAddr  string
-	apiToken     string // Bearer token for the Manager API (used by workers)
+	withExamples      bool
+	joinToken         string
+	managerAddr       string
+	apiToken          string // Bearer token for the Manager API (used by workers)
+	haMode            bool
+	joinRole          string
+	raftBindAddr      string
+	raftAdvertiseAddr string
 )
 
 var legionJoinCmd = &cobra.Command{
@@ -318,19 +332,24 @@ var legionJoinCmd = &cobra.Command{
 						ID            string `json:"id"`
 						Status        string `json:"status"`
 						Runtime       string `json:"runtime"`
+						Slot          string `json:"slot"`
+						Revision      int    `json:"revision"`
+						TrafficState  string `json:"traffic_state"`
 						ContainerIP   string `json:"container_ip"`
 						ContainerName string `json:"container_name"`
 					} `json:"task"`
-					Runtime         string              `json:"runtime"`
-					Image           string              `json:"image"`
-					Ports           []string            `json:"ports"`
-					Env             []string            `json:"env"`
-					Volumes         []string            `json:"volumes"`
-					DNS             []string            `json:"dns"`
-					DnsSearch       []string            `json:"dns_search"`
-					Command         string              `json:"command"`
-					Constraints     []string            `json:"constraints"`
-					UnikernelConfig *db.UnikernelConfig `json:"unikernel_config"`
+					Runtime         string                `json:"runtime"`
+					Image           string                `json:"image"`
+					Ports           []string              `json:"ports"`
+					Env             []string              `json:"env"`
+					Volumes         []string              `json:"volumes"`
+					VolumeOverrides map[string]string     `json:"volume_overrides"`
+					DNS             []string              `json:"dns"`
+					DnsSearch       []string              `json:"dns_search"`
+					Command         string                `json:"command"`
+					Constraints     []string              `json:"constraints"`
+					UnikernelConfig *db.UnikernelConfig   `json:"unikernel_config"`
+					Healthcheck     *db.HealthcheckConfig `json:"healthcheck"`
 				} `json:"tasks"`
 			}
 
@@ -525,14 +544,19 @@ var legionJoinCmd = &cobra.Command{
 						reportStatus(t.Task.ID, "starting", "", "", "Starting container...")
 
 						cfg := docker.ContainerConfig{
-							TaskID:    t.Task.ID,
-							Image:     t.Image,
-							Ports:     t.Ports,
-							Env:       t.Env,
-							Volumes:   t.Volumes,
-							DNS:       t.DNS,
-							DnsSearch: t.DnsSearch,
-							Command:   t.Command,
+							TaskID:          t.Task.ID,
+							Image:           t.Image,
+							Ports:           t.Ports,
+							Env:             t.Env,
+							Volumes:         t.Volumes,
+							VolumeOverrides: t.VolumeOverrides,
+							DNS:             t.DNS,
+							DnsSearch:       t.DnsSearch,
+							Command:         t.Command,
+							Slot:            t.Task.Slot,
+							Revision:        t.Task.Revision,
+							IsolateDNS:      t.Task.TrafficState == db.TrafficVerifying || t.Task.TrafficState == db.TrafficPreview,
+							Healthcheck:     t.Healthcheck,
 						}
 
 						fmt.Printf("Starting container for task %s...\n", t.Task.ID)
@@ -601,6 +625,9 @@ var legionJoinCmd = &cobra.Command{
 						}
 					}
 					if t.Task.Status != "running" || taskIP == "" {
+						continue
+					}
+					if t.Task.TrafficState != "" && t.Task.TrafficState != db.TrafficServing {
 						continue
 					}
 
@@ -698,10 +725,16 @@ func init() {
 	legionCmd.AddCommand(legionJoinCmd)
 
 	legionInitCmd.Flags().BoolVar(&withExamples, "with-examples", false, "Deploy bundled POC examples immediately upon cluster initialization")
+	legionInitCmd.Flags().BoolVar(&haMode, "ha", false, "Initialize cluster with The Senate embedded Raft HA mode (:4003)")
+	legionInitCmd.Flags().StringVar(&raftBindAddr, "raft-bind", "", "Raft TCP bind address (default 0.0.0.0:4003)")
+	legionInitCmd.Flags().StringVar(&raftAdvertiseAddr, "raft-advertise", "", "Raft advertise address (e.g. 192.168.1.10:4003)")
 
 	legionJoinCmd.Flags().StringVarP(&joinToken, "token", "t", "", "Join token provided by the Manager (gbnt legion join-token)")
 	legionJoinCmd.Flags().StringVarP(&managerAddr, "manager", "m", "", "Manager API address (e.g., 192.168.1.100:4000 or http://192.168.1.100:4000)")
 	legionJoinCmd.Flags().StringVar(&apiToken, "api-token", "", "Bearer API token for the Manager REST API (GBNT_API_TOKEN)")
+	legionJoinCmd.Flags().StringVar(&joinRole, "role", "worker", "Node role to join as (worker or manager)")
+	legionJoinCmd.Flags().StringVar(&raftBindAddr, "raft-bind", "", "Raft TCP bind address when joining as manager")
+	legionJoinCmd.Flags().StringVar(&raftAdvertiseAddr, "raft-advertise", "", "Raft advertise address when joining as manager")
 
 	// Register `gbnt agent` alias for systemd / script compatibility
 	agentCmd := &cobra.Command{

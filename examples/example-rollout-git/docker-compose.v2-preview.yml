@@ -1,0 +1,21 @@
+name: demo-rollout
+
+services:
+  web:
+    image: nginx:alpine
+    volumes:
+      - /var/contenedores/demo-rollout/www:/usr/share/nginx/html:ro
+    labels:
+      - "ingress.host=demo-rollout.gbnt.local"
+      - "gbnt.caddy.port=80"
+      - "gbnt.deploy.strategy=blue-green"
+      - "gbnt.deploy.health_uri=/"
+      - "gbnt.deploy.health_timeout=30s"
+      - "gbnt.deploy.drain_grace=3s"
+      - "gbnt.deploy.keep_standby=true"
+      - "gbnt.deploy.auto_promote=false"
+      - "gbnt.git.repo=file:///var/contenedores/demo-git-origin.git"
+      - "gbnt.git.branch=main"
+      - "gbnt.git.path=/var/contenedores/demo-rollout/www"
+      - "gbnt.git.strategy=release-dir"
+      - "gbnt.git.sync=on-deploy"

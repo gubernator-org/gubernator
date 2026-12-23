@@ -48,6 +48,7 @@ func Init(dbPath string) error {
 
 	err = DB.AutoMigrate(
 		&Node{}, &ClusterConfig{}, &Stack{}, &Service{}, &Task{},
+		&StackRevision{}, &GitCredential{}, &RegistryCredential{}, &PraetorianSecret{},
 		&CustomDNSRecord{}, &SLONotificationConfig{}, &LDAPConfig{}, &OIDCConfig{}, &LocalUser{}, &AuditLog{},
 		&StorageVolume{}, &Backup{}, &BackupSchedule{}, &StoragePool{}, &StorageMount{}, &ManagedGlusterVolume{},
 		&SecurityPolicy{}, &TrustedSigningKey{}, &ImageScan{}, &ImageVulnerability{}, &ImageSBOM{}, &SecurityConfig{},
@@ -625,4 +626,59 @@ func EnsureDefaultAdminUser() {
 		return
 	}
 	seedInitialLocalUser()
+}
+
+// IsModuleSecretsEnabled returns whether the Praetorian Guard (OpenBao) secret management module is enabled.
+func IsModuleSecretsEnabled() bool {
+	if DB == nil {
+		return false
+	}
+	var cfg ClusterConfig
+	if err := DB.First(&cfg, "id = ?", "global").Error; err != nil {
+		return false
+	}
+	return cfg.ModuleSecretsEnabled
+}
+
+// IsModuleCompliancePackEnabled returns whether the extended Compliance Pack module is enabled.
+func IsModuleCompliancePackEnabled() bool {
+	if DB == nil {
+		return false
+	}
+	var cfg ClusterConfig
+	if err := DB.First(&cfg, "id = ?", "global").Error; err != nil {
+		return false
+	}
+	return cfg.ModuleCompliancePackEnabled
+}
+
+// IsModuleHAEnabled returns whether The Senate (HA) module is enabled.
+func IsModuleHAEnabled() bool {
+	if DB == nil {
+		return false
+	}
+	var cfg ClusterConfig
+	if err := DB.First(&cfg, "id = ?", "global").Error; err != nil {
+		return false
+	}
+	return cfg.ModuleHAEnabled
+}
+
+// SetClusterModuleFlag persists an optional module toggle on ClusterConfig (id = "global").
+func SetClusterModuleFlag(module string, enabled bool) error {
+	if DB == nil {
+		return fmt.Errorf("database is not initialized")
+	}
+	var col string
+	switch strings.ToLower(strings.TrimSpace(module)) {
+	case "secrets":
+		col = "module_secrets_enabled"
+	case "compliance_pack":
+		col = "module_compliance_pack_enabled"
+	case "ha":
+		col = "module_ha_enabled"
+	default:
+		return fmt.Errorf("unknown module %q (valid: secrets, compliance_pack, ha)", module)
+	}
+	return DB.Model(&ClusterConfig{}).Where("id = ?", "global").Update(col, enabled).Error
 }

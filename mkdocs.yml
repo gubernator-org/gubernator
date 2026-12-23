@@ -45,7 +45,6 @@ extra_css:
 nav:
   - Getting Started:
     - Home: index.md
-    - Roadmap: roadmap.md
     - Installation: install.md
     - Multi-Host Clustering: cluster.md
     - Ansible Automation: ansible.md

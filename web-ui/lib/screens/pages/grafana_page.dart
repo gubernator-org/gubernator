@@ -1,7 +1,6 @@
 import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import '../../main.dart';
-import '../../widgets/sre_profiles_dialog.dart';
 
 /// Grafana metrics page — embeds the Grafana dashboard with toolbar controls, keep-alive state, and reload.
 class GrafanaPage extends StatefulWidget {
@@ -69,26 +68,6 @@ class _GrafanaPageState extends State<GrafanaPage> with AutomaticKeepAliveClient
                           style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF97316).withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: const Color(0xFFF97316).withValues(alpha: 0.3)),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.auto_awesome_motion, size: 12, color: Color(0xFFF97316)),
-                            SizedBox(width: 4),
-                            Text(
-                              'SRE ARCHITECTURE',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFF97316)),
-                            ),
-                          ],
-                        ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 2),
@@ -99,26 +78,6 @@ class _GrafanaPageState extends State<GrafanaPage> with AutomaticKeepAliveClient
                 ],
               ),
               const Spacer(),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFF97316),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                onPressed: () {
-                  showDialog(
-                    context: context,
-                    builder: (_) => const SreProfilesDialog(),
-                  );
-                },
-                icon: const Icon(Icons.auto_awesome_motion, size: 16),
-                label: const Text(
-                  'SRE Profiles',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-              ),
-              const SizedBox(width: 8),
               IconButton(
                 icon: const Icon(Icons.refresh, size: 20),
                 tooltip: 'Reload embedded dashboard',

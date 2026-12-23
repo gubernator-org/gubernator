@@ -13,6 +13,9 @@ part 'security/security_ens_part.dart';
 part 'security/security_cis_docker_part.dart';
 part 'security/security_iso_dora_part.dart';
 part 'security/security_owasp_part.dart';
+part 'security/security_git_credentials_part.dart';
+part 'security/security_praetorian_secrets_part.dart';
+part 'security/security_pcidss_soc2_part.dart';
 
 class SecurityPage extends StatefulWidget {
   final DashboardState state;
@@ -128,6 +131,30 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
   String? _owaspSelectedStackId;
   List<String> _owaspLastChanges = [];
 
+  // Git Credentials Vault State (AES-256-GCM)
+  List<GitCredentialModel> _gitCredentials = [];
+  bool _gitCredsLoading = false;
+
+  // The Praetorian Guard (OpenBao Secrets Vault) State
+  List<PraetorianSecret> _praetorianSecrets = [];
+  Map<String, dynamic>? _vaultStatus;
+  bool _praetorianLoading = false;
+  bool _praetorianBusy = false;
+
+  // Extended Compliance Pack (PCI-DSS v4.0, SOC 2 Type II & Universal Remediator)
+  PCIDSSSummaryModel? _pcidssSummary;
+  bool _pcidssLoading = false;
+  String _pcidssStatusFilter = 'ALL';
+  SOC2SummaryModel? _soc2Summary;
+  bool _soc2Loading = false;
+  String _soc2CategoryFilter = 'ALL';
+  String _soc2StatusFilter = 'ALL';
+  bool _universalRemediating = false;
+
+  void _praetorianSetBusy(bool busy) {
+    if (mounted) setState(() => _praetorianBusy = busy);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -136,9 +163,9 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
       _owaspDastUrlCtrl.text = origin;
     }
     _tabController = TabController(
-      length: 6,
+      length: 8,
       vsync: this,
-      initialIndex: widget.selectedSubIndex.clamp(0, 5),
+      initialIndex: widget.selectedSubIndex.clamp(0, 7),
     );
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging && mounted) {
@@ -154,9 +181,19 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
           if (_isoSummary == null && !_isoLoading) _loadISO27001Status();
           if (_doraSummary == null && !_doraLoading) _loadDORAStatus();
           if (_owaspSummary == null && !_owaspLoading) _loadOWASPStatus();
+          if (widget.state.modules.compliancePackEnabled) {
+            if (_pcidssSummary == null && !_pcidssLoading) _loadPCIDSSStatus();
+            if (_soc2Summary == null && !_soc2Loading) _loadSOC2Status();
+          }
         } else if (_tabController.index == 5) {
           if (_owaspSummary == null && !_owaspLoading) _loadOWASPStatus();
+          if (widget.state.modules.compliancePackEnabled) {
+            if (_pcidssSummary == null && !_pcidssLoading) _loadPCIDSSStatus();
+            if (_soc2Summary == null && !_soc2Loading) _loadSOC2Status();
+          }
           if (_owaspDastHistory.isEmpty) _loadOWASPDASTHistory();
+        } else if (_tabController.index == 7) {
+          _loadPraetorianSecrets();
         }
       }
     });
@@ -167,7 +204,7 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
   void didUpdateWidget(SecurityPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedSubIndex != widget.selectedSubIndex) {
-      final target = widget.selectedSubIndex.clamp(0, 5);
+      final target = widget.selectedSubIndex.clamp(0, 7);
       if (_tabController.index != target) {
         _tabController.animateTo(target);
       }
@@ -196,6 +233,100 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
     _loadISO27001Status();
     _loadDORAStatus();
     _loadOWASPStatus();
+    _loadGitCredentials();
+    if (widget.state.modules.secretsEnabled) {
+      _loadPraetorianSecrets();
+    }
+    if (widget.state.modules.compliancePackEnabled) {
+      _loadPCIDSSStatus();
+      _loadSOC2Status();
+    }
+  }
+
+  Future<void> _loadPCIDSSStatus() async {
+    if (!mounted) return;
+    setState(() => _pcidssLoading = true);
+    try {
+      final summary = await ApiService.fetchPCIDSSStatus();
+      if (!mounted) return;
+      setState(() {
+        _pcidssSummary = summary;
+        _pcidssLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _pcidssLoading = false);
+    }
+  }
+
+  Future<void> _loadSOC2Status() async {
+    if (!mounted) return;
+    setState(() => _soc2Loading = true);
+    try {
+      final summary = await ApiService.fetchSOC2Status();
+      if (!mounted) return;
+      setState(() {
+        _soc2Summary = summary;
+        _soc2Loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _soc2Loading = false);
+    }
+  }
+
+  Future<void> _runUniversalRemediation(String standard, {String controlId = ''}) async {
+    if (!mounted) return;
+    setState(() => _universalRemediating = true);
+    try {
+      final res = standard == 'ALL' && controlId.isEmpty
+          ? await ApiService.remediateComplianceAll()
+          : await ApiService.remediateCompliance(standard: standard, controlId: controlId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+      await _loadAllData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Remediation failed: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _universalRemediating = false);
+    }
+  }
+
+  Future<void> _loadPraetorianSecrets() async {
+    if (!mounted) return;
+    setState(() => _praetorianLoading = true);
+    try {
+      final list = await ApiService.listPraetorianSecrets();
+      final status = await ApiService.getPraetorianVaultStatus();
+      if (!mounted) return;
+      setState(() {
+        _praetorianSecrets = list;
+        _vaultStatus = status;
+        _praetorianLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _praetorianLoading = false);
+    }
+  }
+
+  Future<void> _loadGitCredentials() async {
+    if (!mounted) return;
+    setState(() => _gitCredsLoading = true);
+    final creds = await ApiService.fetchGitCredentials();
+    if (!mounted) return;
+    setState(() {
+      _gitCredentials = creds;
+      _gitCredsLoading = false;
+    });
   }
 
   Future<void> _loadOWASPStatus() async {
@@ -1055,6 +1186,8 @@ class _SecurityPageState extends State<SecurityPage> with SingleTickerProviderSt
                   _buildAuditLogsTab(isDark, primaryColor),
                   _buildComplianceHubTab(isDark, primaryColor),
                   _buildOWASPDashboardTab(isDark, primaryColor),
+                  _buildGitCredentialsTab(isDark, primaryColor),
+                  _buildPraetorianSecretsTab(isDark, primaryColor),
                 ],
               ),
             ),

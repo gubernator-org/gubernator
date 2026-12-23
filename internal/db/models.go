@@ -65,13 +65,32 @@ func (n *Node) AfterFind(_ *gorm.DB) (err error) {
 	return nil
 }
 
-// ClusterConfig holds global cluster configurations like the join token, API token, and cluster domain.
+// ClusterConfig holds global cluster configurations like the join token, API token, cluster domain, and optional module flags.
 type ClusterConfig struct {
-	ID            string `gorm:"primaryKey;type:varchar(50)" json:"id"`
-	JoinToken     string `gorm:"type:varchar(255);not null" json:"join_token"`
-	APIToken      string `gorm:"type:varchar(255)" json:"api_token"`                           // Bearer token for the REST API (port 4000)
-	TargetVersion string `gorm:"type:varchar(50)" json:"target_version"`                       // Target version for cluster auto-update
-	ClusterDomain string `gorm:"type:varchar(255);default:'gbnt.local'" json:"cluster_domain"` // Base internal DNS domain (default: "gbnt.local")
+	ID                          string `gorm:"primaryKey;type:varchar(50)" json:"id"`
+	JoinToken                   string `gorm:"type:varchar(255);not null" json:"join_token"`
+	APIToken                    string `gorm:"type:varchar(255)" json:"api_token"`                                // Bearer token for the REST API (port 4000)
+	TargetVersion               string `gorm:"type:varchar(50)" json:"target_version"`                            // Target version for cluster auto-update
+	ClusterDomain               string `gorm:"type:varchar(255);default:'gbnt.local'" json:"cluster_domain"`      // Base internal DNS domain (default: "gbnt.local")
+	ModuleSecretsEnabled        bool   `gorm:"default:false" json:"module_secrets_enabled"`                       // Optional module: Praetorian Guard (OpenBao)
+	ModuleCompliancePackEnabled bool   `gorm:"default:false" json:"module_compliance_pack_enabled"`               // Optional module: PCI-DSS v4.0 + SOC 2 + 1-click remediator
+	ModuleHAEnabled             bool   `gorm:"default:false" json:"module_ha_enabled"`                            // Optional module: The Senate (Embedded Raft HA)
+	VaultRootTokenEnc           string `gorm:"type:text" json:"-"`                                                // AES-256-GCM encrypted OpenBao root token
+}
+
+// PraetorianSecret stores AES-256-GCM encrypted secrets managed by The Praetorian Guard (synced to OpenBao KV v2).
+type PraetorianSecret struct {
+	ID             string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Name           string    `gorm:"uniqueIndex;type:varchar(128);not null" json:"name"`
+	Description    string    `gorm:"type:varchar(255)" json:"description"`
+	Scope          string    `gorm:"type:varchar(128);default:'global'" json:"scope"` // "global" or stack name
+	EncryptedValue string    `gorm:"type:text;not null" json:"-"`
+	ValueHint      string    `gorm:"type:varchar(64)" json:"value_hint"`
+	Version        int       `gorm:"default:1" json:"version"`
+	SyncedToBao    bool      `gorm:"default:false" json:"synced_to_bao"`
+	CreatedBy      string    `gorm:"type:varchar(128)" json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Runtime identifiers for Dual-Runtime (Docker + Unikernel + Hybrid) orchestration.
@@ -98,18 +117,33 @@ type UnikernelConfig struct {
 
 // Stack represents a deployed docker-compose environment (Docker, Unikernel, or Hybrid).
 type Stack struct {
-	ID             string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
-	Name           string    `gorm:"type:varchar(255);not null" json:"name"`
-	RawComposeFile string    `gorm:"type:text" json:"raw_compose_file"`
-	NodeID         string    `gorm:"type:varchar(255);index" json:"node_id"` // Host/Centurion where this stack is deployed
-	Runtime        string    `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID               string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
+	Name             string    `gorm:"type:varchar(255);not null" json:"name"`
+	RawComposeFile   string    `gorm:"type:text" json:"raw_compose_file"`
+	NodeID           string    `gorm:"type:varchar(255);index" json:"node_id"` // Host/Centurion where this stack is deployed
+	Runtime          string    `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
+	CurrentRevision  int       `gorm:"default:0" json:"current_revision"`
+	LatestRevision   int       `gorm:"default:0" json:"latest_revision"`
+	ActiveSlot       string    `gorm:"type:varchar(16)" json:"active_slot"` // "blue", "green", or ""
+	RolloutStatus    string    `gorm:"type:varchar(32);default:'idle'" json:"rollout_status"`
+	RolloutMessage   string    `gorm:"type:text" json:"rollout_message"`
+	PreviewHost      string    `gorm:"type:varchar(255)" json:"preview_host"`
+	GitComposeRepo   string    `gorm:"type:varchar(512)" json:"git_compose_repo,omitempty"`
+	GitComposeBranch string    `gorm:"type:varchar(128)" json:"git_compose_branch,omitempty"`
+	GitComposePath   string    `gorm:"type:varchar(255)" json:"git_compose_path,omitempty"`
+	GitComposeAuth   string    `gorm:"type:varchar(128)" json:"git_compose_auth,omitempty"`
+	GitComposeCommit string    `gorm:"type:varchar(64)" json:"git_compose_commit,omitempty"`
+	WebhookSecret    string    `gorm:"type:varchar(255)" json:"-"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func (st *Stack) BeforeSave(_ *gorm.DB) error {
 	if st.Runtime == "" {
 		st.Runtime = RuntimeDocker
+	}
+	if st.RolloutStatus == "" {
+		st.RolloutStatus = "idle"
 	}
 	return nil
 }
@@ -118,18 +152,33 @@ func (st *Stack) AfterFind(_ *gorm.DB) error {
 	if st.Runtime == "" {
 		st.Runtime = RuntimeDocker
 	}
+	if st.RolloutStatus == "" {
+		st.RolloutStatus = "idle"
+	}
 	return nil
+}
+
+// HealthcheckConfig stores a parsed Docker Compose healthcheck definition.
+type HealthcheckConfig struct {
+	Test        []string `json:"test,omitempty"`
+	Interval    string   `json:"interval,omitempty"`
+	Timeout     string   `json:"timeout,omitempty"`
+	StartPeriod string   `json:"start_period,omitempty"`
+	Retries     int      `json:"retries,omitempty"`
+	Disable     bool     `json:"disable,omitempty"`
 }
 
 // Service represents a specific service defined inside a Stack.
 type Service struct {
-	ID                 string           `gorm:"primaryKey;type:varchar(255)" json:"id"`
-	StackID            string           `gorm:"type:varchar(255);index;not null" json:"stack_id"`
-	Name               string           `gorm:"type:varchar(255);not null" json:"name"`
-	Image              string           `gorm:"type:varchar(255);not null" json:"image"`
-	Runtime            string           `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
-	UnikernelConfigRaw []byte           `gorm:"type:json" json:"-"`
-	UnikernelConfig    *UnikernelConfig `gorm:"-" json:"unikernel_config,omitempty"`
+	ID                 string             `gorm:"primaryKey;type:varchar(255)" json:"id"`
+	StackID            string             `gorm:"type:varchar(255);index;not null" json:"stack_id"`
+	Name               string             `gorm:"type:varchar(255);not null" json:"name"`
+	Image              string             `gorm:"type:varchar(255);not null" json:"image"`
+	Runtime            string             `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
+	UnikernelConfigRaw []byte             `gorm:"type:json" json:"-"`
+	UnikernelConfig    *UnikernelConfig   `gorm:"-" json:"unikernel_config,omitempty"`
+	HealthcheckRaw     []byte             `gorm:"type:text" json:"-"`
+	Healthcheck        *HealthcheckConfig `gorm:"-" json:"healthcheck,omitempty"`
 	DesiredReplicas    int              `json:"desired_replicas"`
 	ConstraintsRaw     []byte           `gorm:"type:json" json:"-"`
 	Constraints        []string         `gorm:"-" json:"constraints"`
@@ -169,6 +218,15 @@ type SLONotificationConfig struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
+// Task traffic state constants for Zero-Downtime Blue-Green / Rolling deployments.
+const (
+	TrafficServing   = "serving"
+	TrafficVerifying = "verifying"
+	TrafficPreview   = "preview"
+	TrafficDraining  = "draining"
+	TrafficStandby   = "standby"
+)
+
 // Task represents a running container or unikernel instance of a Service assigned to a Node.
 type Task struct {
 	ID                string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
@@ -176,6 +234,9 @@ type Task struct {
 	NodeID            string    `gorm:"type:varchar(255);index;not null" json:"node_id"`
 	Runtime           string    `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
 	Status            string    `gorm:"type:varchar(50);not null" json:"status"` // "pending", "running", "dead"
+	Revision          int       `gorm:"default:0" json:"revision"`
+	Slot              string    `gorm:"type:varchar(16)" json:"slot"`                               // "blue", "green", ""
+	TrafficState      string    `gorm:"type:varchar(24);default:'serving'" json:"traffic_state"`    // "serving", "verifying", "preview", "draining", "standby"
 	ContainerIP       string    `gorm:"type:varchar(50)" json:"container_ip"`
 	ContainerName     string    `gorm:"type:varchar(255)" json:"container_name"`
 	CpuLimit          string    `gorm:"type:varchar(50)" json:"cpu_limit"`
@@ -189,9 +250,18 @@ type Task struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
+// IsServing reports whether this task should receive live production traffic from Caddy/CoreDNS.
+// Legacy rows with an empty TrafficState are treated as serving to remain backwards-compatible.
+func (t Task) IsServing() bool {
+	return t.TrafficState == "" || t.TrafficState == TrafficServing
+}
+
 func (t *Task) BeforeSave(_ *gorm.DB) error {
 	if t.Runtime == "" {
 		t.Runtime = RuntimeDocker
+	}
+	if t.TrafficState == "" {
+		t.TrafficState = TrafficServing
 	}
 	return nil
 }
@@ -199,6 +269,9 @@ func (t *Task) BeforeSave(_ *gorm.DB) error {
 func (t *Task) AfterFind(_ *gorm.DB) error {
 	if t.Runtime == "" {
 		t.Runtime = RuntimeDocker
+	}
+	if t.TrafficState == "" {
+		t.TrafficState = TrafficServing
 	}
 	return nil
 }
@@ -225,6 +298,11 @@ func (s *Service) BeforeSave(_ *gorm.DB) (err error) {
 	} else {
 		s.UnikernelConfigRaw = nil
 	}
+	if s.Healthcheck != nil {
+		s.HealthcheckRaw = marshalField(s.Healthcheck, []byte("{}"))
+	} else {
+		s.HealthcheckRaw = nil
+	}
 	return nil
 }
 
@@ -247,6 +325,12 @@ func (s *Service) AfterFind(_ *gorm.DB) (err error) {
 		var uk UnikernelConfig
 		if err := json.Unmarshal(s.UnikernelConfigRaw, &uk); err == nil {
 			s.UnikernelConfig = &uk
+		}
+	}
+	if len(s.HealthcheckRaw) > 0 && string(s.HealthcheckRaw) != "null" && string(s.HealthcheckRaw) != "{}" {
+		var hc HealthcheckConfig
+		if err := json.Unmarshal(s.HealthcheckRaw, &hc); err == nil {
+			s.Healthcheck = &hc
 		}
 	}
 	if s.Constraints == nil {
@@ -641,4 +725,94 @@ type WAFSecurityEvent struct {
 	Severity   string    `gorm:"type:varchar(20)" json:"severity"` // "CRITICAL", "HIGH", "MEDIUM", "LOW"
 	Action     string    `gorm:"type:varchar(20)" json:"action"`   // "BLOCKED", "AUDITED"
 	Details    string    `gorm:"type:text" json:"details"`
+}
+
+// GitVolumeSnapshot freezes the exact commit metadata of a Git-backed volume inside a StackRevision.
+type GitVolumeSnapshot struct {
+	Service     string    `json:"service"`
+	Repo        string    `json:"repo"`
+	Branch      string    `json:"branch"`
+	Path        string    `json:"path"`
+	Subpath     string    `json:"subpath,omitempty"`
+	Strategy    string    `json:"strategy"` // "release-dir" or "inplace"
+	CommitSHA   string    `json:"commit_sha"`
+	CommitMsg   string    `json:"commit_msg"`
+	Author      string    `json:"author,omitempty"`
+	ReleasePath string    `json:"release_path,omitempty"`
+	SyncedAt    time.Time `json:"synced_at"`
+}
+
+// StackRevision stores an immutable snapshot of a Stack deployment for Rollback/Rollforward.
+type StackRevision struct {
+	ID              string              `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	StackID         string              `gorm:"type:varchar(255);index;not null" json:"stack_id"`
+	StackName       string              `gorm:"type:varchar(255);index;not null" json:"stack_name"`
+	RevisionNumber  int                 `gorm:"index;not null" json:"revision_number"`
+	ParentRevision  int                 `gorm:"default:0" json:"parent_revision"`
+	ComposeRaw      string              `gorm:"type:text" json:"compose_raw"`
+	ComposeSHA256   string              `gorm:"type:varchar(64)" json:"compose_sha256"`
+	ImageDigestsRaw []byte              `gorm:"type:json" json:"-"`
+	ImageDigests    map[string]string   `gorm:"-" json:"image_digests"`
+	GitSnapshotsRaw []byte              `gorm:"type:json" json:"-"`
+	GitSnapshots    []GitVolumeSnapshot `gorm:"-" json:"git_snapshots"`
+	Strategy        string              `gorm:"type:varchar(32)" json:"strategy"`
+	Slot            string              `gorm:"type:varchar(16)" json:"slot"`
+	Status          string              `gorm:"type:varchar(32);default:'active'" json:"status"` // active, superseded, standby, failed, rolled_back
+	TriggerSource   string              `gorm:"type:varchar(32)" json:"trigger_source"`         // deploy, redeploy, rollback, rollforward, git-sync, image-update, compose-git
+	Actor           string              `gorm:"type:varchar(128)" json:"actor"`
+	ChangeNote      string              `gorm:"type:text" json:"change_note"`
+	CreatedAt       time.Time           `json:"created_at"`
+}
+
+func (r *StackRevision) BeforeSave(_ *gorm.DB) error {
+	if r.ImageDigests == nil {
+		r.ImageDigestsRaw = []byte("{}")
+	} else if b, err := json.Marshal(r.ImageDigests); err == nil {
+		r.ImageDigestsRaw = b
+	}
+	if r.GitSnapshots == nil {
+		r.GitSnapshotsRaw = []byte("[]")
+	} else if b, err := json.Marshal(r.GitSnapshots); err == nil {
+		r.GitSnapshotsRaw = b
+	}
+	return nil
+}
+
+func (r *StackRevision) AfterFind(_ *gorm.DB) error {
+	r.ImageDigests = make(map[string]string)
+	if len(r.ImageDigestsRaw) > 0 {
+		_ = json.Unmarshal(r.ImageDigestsRaw, &r.ImageDigests)
+	}
+	r.GitSnapshots = make([]GitVolumeSnapshot, 0)
+	if len(r.GitSnapshotsRaw) > 0 {
+		_ = json.Unmarshal(r.GitSnapshotsRaw, &r.GitSnapshots)
+	}
+	return nil
+}
+
+// GitCredential stores AES-256-GCM encrypted Git authentication credentials referenced by alias in gbnt.git.auth.
+type GitCredential struct {
+	ID              string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Name            string    `gorm:"type:varchar(128);uniqueIndex;not null" json:"name"`
+	AuthType        string    `gorm:"type:varchar(32);not null" json:"auth_type"` // "https_token" or "ssh_key"
+	Username        string    `gorm:"type:varchar(128)" json:"username"`
+	EncryptedSecret string    `gorm:"type:text;not null" json:"-"`
+	SecretHint      string    `gorm:"type:varchar(64)" json:"secret_hint"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// RegistryCredential stores AES-256-GCM encrypted Docker Registry credentials (Docker Hub, Local, GHCR, Harbor, GitLab, Custom).
+type RegistryCredential struct {
+	ID              string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Name            string    `gorm:"type:varchar(128);uniqueIndex;not null" json:"name"`
+	RegistryURL     string    `gorm:"type:varchar(255);not null" json:"registry_url"` // e.g. "docker.io", "registry.gbnt.local", "localhost:5000"
+	Provider        string    `gorm:"type:varchar(32);not null" json:"provider"`      // "dockerhub", "local", "ghcr", "harbor", "gitlab", "custom"
+	Username        string    `gorm:"type:varchar(128)" json:"username"`
+	EncryptedSecret string    `gorm:"type:text" json:"-"`
+	SecretHint      string    `gorm:"type:varchar(64)" json:"secret_hint"`
+	InsecureHTTP    bool      `gorm:"default:false" json:"insecure_http"`
+	IsDefault       bool      `gorm:"default:false" json:"is_default"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }

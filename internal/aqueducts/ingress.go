@@ -7,9 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/gubernator-org/gubernator/internal/caddy"
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/secrets"
 )
 
 func init() {
@@ -18,18 +20,25 @@ func init() {
 	}
 }
 
-// GenerateCaddyfile creates a Caddyfile based on Service constraints/labels.
-// It groups all upstreams by ingress hostname to avoid duplicate site definitions.
-// It automatically detects public domains (e.g. demo.fiware.app) and lets Caddy obtain
-// real Let's Encrypt / ZeroSSL TLS certificates, while using 'tls internal' for local domains (*.gbnt.local).
+// GenerateCaddyfile creates a Caddyfile based on Service constraints/labels asynchronously for workers.
 func GenerateCaddyfile() {
+	_ = generateCaddyfileInternal(false)
+}
+
+// GenerateCaddyfileSync regenerates Caddyfiles and reloads Workers FIRST (synchronously),
+// THEN updates and reloads the Manager Caddyfile to guarantee zero 502s during Blue-Green/Rolling switches.
+func GenerateCaddyfileSync() error {
+	return generateCaddyfileInternal(true)
+}
+
+func generateCaddyfileInternal(syncWorkersFirst bool) error {
 	aqueductMutex.Lock()
 	defer aqueductMutex.Unlock()
 
 	var services []db.Service
 	if err := db.DB.Find(&services).Error; err != nil {
 		slog.Error("failed to fetch services for ingress", "err", err)
-		return
+		return err
 	}
 
 	// hostUpstreams groups container IPs per ingress hostname to avoid duplicate blocks.
@@ -118,11 +127,12 @@ func GenerateCaddyfile() {
 			hostHealthTimeout[ingressHost] = healthTimeout
 		}
 
-		// Only include running tasks with a real IP or status running.
+		// Production routes ONLY include running tasks that are actively serving (or legacy empty traffic_state).
+		// Preview tasks (traffic_state = 'preview') are routed to <slot>.<ingressHost>.
 		var tasks []db.Task
 		if err := db.DB.Where(
-			"service_id = ? AND status = ?",
-			svc.ID, "running",
+			"service_id = ? AND status = ? AND (traffic_state = '' OR traffic_state = ? OR traffic_state = ?)",
+			svc.ID, "running", db.TrafficServing, db.TrafficPreview,
 		).Find(&tasks).Error; err != nil || len(tasks) == 0 {
 			// Skip if no running instances
 			continue
@@ -140,6 +150,11 @@ func GenerateCaddyfile() {
 		}
 
 		for _, t := range tasks {
+			routeHost := ingressHost
+			if t.TrafficState == db.TrafficPreview && t.Slot != "" {
+				routeHost = fmt.Sprintf("%s.%s", t.Slot, ingressHost)
+			}
+
 			var targetIP string
 			targetPort := defaultPort
 			if caddyPort != "" {
@@ -172,14 +187,14 @@ func GenerateCaddyfile() {
 					}
 					workerUpstream := fmt.Sprintf("%s:%s", t.ContainerIP, workerContainerPort)
 					alreadyInWorker := false
-					for _, u := range workerHostUpstreams[node.IP][ingressHost] {
+					for _, u := range workerHostUpstreams[node.IP][routeHost] {
 						if u == workerUpstream {
 							alreadyInWorker = true
 							break
 						}
 					}
 					if !alreadyInWorker {
-						workerHostUpstreams[node.IP][ingressHost] = append(workerHostUpstreams[node.IP][ingressHost], workerUpstream)
+						workerHostUpstreams[node.IP][routeHost] = append(workerHostUpstreams[node.IP][routeHost], workerUpstream)
 					}
 				}
 
@@ -237,28 +252,40 @@ func GenerateCaddyfile() {
 				continue
 			}
 
-			if _, seen := hostUpstreams[ingressHost]; !seen {
-				hostOrder = append(hostOrder, ingressHost)
+			if _, seen := hostUpstreams[routeHost]; !seen {
+				hostOrder = append(hostOrder, routeHost)
 			}
 
 			upstreamAddr := fmt.Sprintf("%s:%s", targetIP, targetPort)
 			// Deduplicate upstreams
 			alreadyIn := false
-			for _, u := range hostUpstreams[ingressHost] {
+			for _, u := range hostUpstreams[routeHost] {
 				if u == upstreamAddr {
 					alreadyIn = true
 					break
 				}
 			}
 			if !alreadyIn {
-				hostUpstreams[ingressHost] = append(hostUpstreams[ingressHost], upstreamAddr)
+				hostUpstreams[routeHost] = append(hostUpstreams[routeHost], upstreamAddr)
 			}
 
 			// Record TLS preference
 			if ingressTLS != "" {
-				hostTLS[ingressHost] = ingressTLS
+				hostTLS[routeHost] = ingressTLS
 			} else if ingressEmail != "" {
-				hostTLS[ingressHost] = ingressEmail
+				hostTLS[routeHost] = ingressEmail
+			}
+			if caddyLB != "" {
+				hostLBPolicy[routeHost] = caddyLB
+			}
+			if healthURI != "" {
+				hostHealthURI[routeHost] = healthURI
+			}
+			if healthInterval != "" {
+				hostHealthInterval[routeHost] = healthInterval
+			}
+			if healthTimeout != "" {
+				hostHealthTimeout[routeHost] = healthTimeout
 			}
 		}
 	}
@@ -344,53 +371,97 @@ func GenerateCaddyfile() {
 		)
 	}
 
+	hasAnyRoute := len(hostOrder) > 0
+
+	// Expose Praetorian Guard (OpenBao UI/API) over Caddy when Secrets module is enabled and running
+	if db.IsModuleSecretsEnabled() && secrets.IsVaultRunning() {
+		vaultHost := secrets.VaultDNSName()
+		vaultIP := secrets.VaultContainerIP()
+		if vaultIP == "" {
+			vaultIP = "127.0.0.1"
+		}
+		vaultTLS := ""
+		if caddy.IsLocalDomain(vaultHost) {
+			vaultTLS = "\ttls internal\n"
+		}
+		content += fmt.Sprintf(
+			"# The Praetorian Guard (OpenBao Secrets Vault)\n%s {\n%s\treverse_proxy %s:%s\n}\n\n",
+			vaultHost, vaultTLS, vaultIP, secrets.VaultPort,
+		)
+		hasAnyRoute = true
+	}
+
 	// If no reverse proxy rules were generated, write a default block so Caddy starts cleanly.
-	if len(hostOrder) == 0 {
+	if !hasAnyRoute {
 		content += ":80 {\n\trespond \"Gubernator Caddy Ingress is running!\" 200\n}\n"
 	}
 
 	caddyfilePath := caddy.CaddyfilePath()
 	if err := os.MkdirAll(filepath.Dir(caddyfilePath), 0755); err != nil {
 		slog.Error("failed to create Caddy directory", "err", err)
-		return
+		return err
 	}
+
+	// Build worker Caddyfiles first so during sync rollouts Workers are reloaded BEFORE Manager!
+	syncWorkers := func(wait bool) {
+		var wg sync.WaitGroup
+		for workerIP, hostMap := range workerHostUpstreams {
+			workerBody := "# Gubernator Auto-Generated Worker Caddyfile\n\n"
+			for _, host := range hostOrder {
+				wUpstreams := hostMap[host]
+				if len(wUpstreams) == 0 {
+					continue
+				}
+				tlsDirective := ""
+				tlsOpt := hostTLS[host]
+				if tlsOpt == "internal" || (tlsOpt == "" && caddy.IsLocalDomain(host)) {
+					tlsDirective = "\ttls internal\n"
+				} else if tlsOpt == "off" || tlsOpt == "none" {
+					tlsDirective = ""
+				} else if strings.Contains(tlsOpt, "@") {
+					tlsDirective = fmt.Sprintf("\ttls %s\n", tlsOpt)
+				} else if tlsOpt != "" && tlsOpt != "letsencrypt" && tlsOpt != "auto" {
+					tlsDirective = fmt.Sprintf("\ttls %s\n", tlsOpt)
+				}
+				upstreamJoined := strings.Join(wUpstreams, " ")
+				workerBody += fmt.Sprintf("http://%s {\n\treverse_proxy %s\n}\n\n", host, upstreamJoined)
+				workerBody += fmt.Sprintf("%s {\n%s\treverse_proxy %s\n}\n\n", host, tlsDirective, upstreamJoined)
+			}
+			if wait {
+				wg.Add(1)
+				go func(ip, body string) {
+					defer wg.Done()
+					syncWorkerCaddyfile(ip, body)
+				}(workerIP, workerBody)
+			} else {
+				go syncWorkerCaddyfile(workerIP, workerBody)
+			}
+		}
+		if wait {
+			wg.Wait()
+		}
+	}
+
+	if syncWorkersFirst {
+		syncWorkers(true)
+	}
+
 	if err := os.WriteFile(caddyfilePath, []byte(content), 0644); err != nil {
 		slog.Error("failed to write Caddyfile", "err", err)
-		return
+		return err
 	}
 
 	slog.Info("aqueducts: generated new Caddyfile")
+	var reloadErr error
 	if err := caddy.ReloadConfig(); err != nil {
 		slog.Warn("aqueducts: Caddy reload failed", "err", err)
+		reloadErr = err
 	}
 
-	// Synchronize per-worker Caddyfiles to active worker nodes so that direct HTTPS/HTTP
-	// requests to the worker node IP (published in CoreDNS) route directly to local containers.
-	for workerIP, hostMap := range workerHostUpstreams {
-		workerBody := "# Gubernator Auto-Generated Worker Caddyfile\n\n"
-		for _, host := range hostOrder {
-			wUpstreams := hostMap[host]
-			if len(wUpstreams) == 0 {
-				continue
-			}
-			tlsDirective := ""
-			tlsOpt := hostTLS[host]
-			if tlsOpt == "internal" || (tlsOpt == "" && caddy.IsLocalDomain(host)) {
-				tlsDirective = "\ttls internal\n"
-			} else if tlsOpt == "off" || tlsOpt == "none" {
-				tlsDirective = ""
-			} else if strings.Contains(tlsOpt, "@") {
-				tlsDirective = fmt.Sprintf("\ttls %s\n", tlsOpt)
-			} else if tlsOpt != "" && tlsOpt != "letsencrypt" && tlsOpt != "auto" {
-				tlsDirective = fmt.Sprintf("\ttls %s\n", tlsOpt)
-			}
-			upstreamJoined := strings.Join(wUpstreams, " ")
-			// Serve both plain HTTP (for Manager-to-Worker proxy or HTTP clients) and HTTPS (for direct browser TLS)
-			workerBody += fmt.Sprintf("http://%s {\n\treverse_proxy %s\n}\n\n", host, upstreamJoined)
-			workerBody += fmt.Sprintf("%s {\n%s\treverse_proxy %s\n}\n\n", host, tlsDirective, upstreamJoined)
-		}
-		go syncWorkerCaddyfile(workerIP, workerBody)
+	if !syncWorkersFirst {
+		syncWorkers(false)
 	}
+	return reloadErr
 }
 
 // syncWorkerCaddyfile updates the Caddyfile inside gbnt-caddy-conf volume on a remote worker node

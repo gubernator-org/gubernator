@@ -8,6 +8,7 @@ import '../../widgets/node_labels_dialog.dart';
 import '../../widgets/shell_dialog.dart';
 import '../../widgets/add_node_dialog.dart';
 import '../../widgets/docker_daemon_dialog.dart';
+import '../../widgets/senate_ha_panel.dart';
 import '../../utils/clipboard_service.dart';
 
 /// Centurions page — full-width nodes table with all actions.
@@ -520,6 +521,10 @@ class _CenturionsPageState extends State<CenturionsPage> {
               ],
             ),
             const SizedBox(height: 24),
+
+            // The Senate HA Panel (visible ONLY when HA module is enabled)
+            if (widget.state.modules.haEnabled)
+              SenateHAPanel(state: widget.state, onRefresh: widget.onRefresh),
 
             // Card with Nodes Table
             Expanded(

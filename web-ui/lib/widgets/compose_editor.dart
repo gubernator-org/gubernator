@@ -562,6 +562,8 @@ class _ComposeEditorDialogState extends State<ComposeEditorDialog> {
                 _tabBtn('Security', 'security', Icons.security),
                 _tabBtn('Nodes', 'nodes', Icons.memory),
                 _tabBtn('Storage', 'storage', Icons.storage),
+                _tabBtn('Rollout', 'rollout', Icons.swap_horiz),
+                _tabBtn('Git Volumes', 'gitvol', Icons.cloud_sync),
               ],
             ),
           ),
@@ -758,6 +760,88 @@ class _ComposeEditorDialogState extends State<ComposeEditorDialog> {
                     onPressed: _injectVolume,
                     icon: const Icon(Icons.add),
                     label: const Text('Add /var/contenedores/ Mount'),
+                  ),
+                ],
+                if (_activeTab == 'rollout') ...[
+                  const Text('Zero-Downtime Rollout (gbnt.deploy.*)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  const Text('Inject Blue-Green, Preview URL, or Rolling Update labels into the active service.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.swap_horiz, color: Color(0xFF10B981)),
+                    label: const Text('Blue-Green + Warm Standby'),
+                    onPressed: () {
+                      _applySmartMerge(ComposeSmartMerger.mergeDeployStrategy(
+                        _controller.text,
+                        _controller.selection.baseOffset,
+                        strategy: 'blue-green',
+                        healthUri: '/health',
+                        keepStandby: true,
+                        autoPromote: true,
+                      ));
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.preview, color: Color(0xFFF59E0B)),
+                    label: const Text('Blue-Green + Preview URL (Manual)'),
+                    onPressed: () {
+                      _applySmartMerge(ComposeSmartMerger.mergeDeployStrategy(
+                        _controller.text,
+                        _controller.selection.baseOffset,
+                        strategy: 'blue-green',
+                        healthUri: '/health',
+                        keepStandby: true,
+                        autoPromote: false,
+                      ));
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.autorenew, color: Color(0xFF3B82F6)),
+                    label: const Text('Rolling Update (Auto-Rollback)'),
+                    onPressed: () {
+                      _applySmartMerge(ComposeSmartMerger.mergeDeployStrategy(
+                        _controller.text,
+                        _controller.selection.baseOffset,
+                        strategy: 'rolling',
+                        batchSize: '1',
+                        failureAction: 'rollback',
+                      ));
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.auto_fix_high, size: 16),
+                    label: const Text('Convert Static Port to gbnt.caddy.port'),
+                    onPressed: () {
+                      _applySmartMerge(ComposeSmartMerger.convertStaticPortToCaddyInternal(
+                        _controller.text,
+                        _controller.selection.baseOffset,
+                      ));
+                    },
+                  ),
+                ],
+                if (_activeTab == 'gitvol') ...[
+                  const Text('Git-Backed Volumes (gbnt.git.*)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  const Text('Sync container volumes from a Git repository using immutable release-dir snapshots (safe for Blue-Green & Rollback).', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.cloud_sync, color: Color(0xFF38BDF8)),
+                    label: const Text('Inject Git Volume (release-dir)'),
+                    onPressed: () {
+                      _applySmartMerge(ComposeSmartMerger.mergeGitVolume(
+                        _controller.text,
+                        _controller.selection.baseOffset,
+                        repo: 'https://github.com/org/my-site.git',
+                        branch: 'main',
+                        hostPath: '/var/contenedores/${widget.stackName}/www',
+                        containerPath: '/usr/share/nginx/html',
+                        strategy: 'release-dir',
+                        syncMode: 'on-deploy',
+                      ));
+                    },
                   ),
                 ],
               ],

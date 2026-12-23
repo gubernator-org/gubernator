@@ -20,7 +20,9 @@ import (
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/examples"
+	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/monitor"
+	"github.com/gubernator-org/gubernator/internal/rollout"
 	"github.com/gubernator-org/gubernator/internal/slo"
 	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
@@ -202,21 +204,71 @@ func (s *StringOrSlice) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+// HealthcheckTest parses Docker Compose healthcheck.test in either scalar string or list form.
+type HealthcheckTest []string
+
+func (h *HealthcheckTest) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		t := strings.TrimSpace(value.Value)
+		if t != "" {
+			*h = []string{"CMD-SHELL", t}
+		}
+		return nil
+	}
+	if value.Kind == yaml.SequenceNode {
+		var list []string
+		if err := value.Decode(&list); err != nil {
+			return err
+		}
+		*h = list
+		return nil
+	}
+	return nil
+}
+
+// ComposeHealthcheck mirrors standard Docker Compose healthcheck configuration.
+type ComposeHealthcheck struct {
+	Test        HealthcheckTest `yaml:"test"`
+	Interval    string          `yaml:"interval"`
+	Timeout     string          `yaml:"timeout"`
+	StartPeriod string          `yaml:"start_period"`
+	Retries     int             `yaml:"retries"`
+	Disable     bool            `yaml:"disable"`
+}
+
+func convertComposeHealthcheck(hc *ComposeHealthcheck) *db.HealthcheckConfig {
+	if hc == nil {
+		return nil
+	}
+	if !hc.Disable && len(hc.Test) == 0 && hc.Interval == "" && hc.Timeout == "" && hc.StartPeriod == "" && hc.Retries == 0 {
+		return nil
+	}
+	return &db.HealthcheckConfig{
+		Test:        []string(hc.Test),
+		Interval:    strings.TrimSpace(hc.Interval),
+		Timeout:     strings.TrimSpace(hc.Timeout),
+		StartPeriod: strings.TrimSpace(hc.StartPeriod),
+		Retries:     hc.Retries,
+		Disable:     hc.Disable,
+	}
+}
+
 // ComposeService maps a docker-compose service definition, capturing all
 // fields needed to run a container or unikernel: image, runtime, replicas, ports, env, volumes, command, placement.
 type ComposeService struct {
-	Image          string            `yaml:"image"`
-	Runtime        string            `yaml:"runtime"`        // Standard Compose runtime field (e.g. "unikernel", "runc", "docker")
-	RuntimeExt     string            `yaml:"x-gbnt-runtime"` // Optional Gubernator service runtime extension
-	XRuntime       string            `yaml:"x-runtime"`      // Alternative service runtime extension
-	Ports          []string          `yaml:"ports"`          // e.g. ["8080:80"]
-	Environment    EnvSlice          `yaml:"environment"`    // handles both list and map formats
-	EnvMap         map[string]string `yaml:"environment_map,omitempty"`
-	Volumes        []string          `yaml:"volumes"`    // e.g. ["./data:/app/data"]
-	DNS            StringOrSlice     `yaml:"dns"`        // e.g. ["192.168.252.39"] or "192.168.252.39"
-	DnsSearch      StringOrSlice     `yaml:"dns_search"` // e.g. ["gbnt.local"]
-	Command        CommandVal        `yaml:"command"`    // handles both string and list formats
-	Labels         LabelsMap         `yaml:"labels"`     // handles service labels (e.g. gbnt.slo.*, gbnt.unikernel.*)
+	Image          string              `yaml:"image"`
+	Runtime        string              `yaml:"runtime"`        // Standard Compose runtime field (e.g. "unikernel", "runc", "docker")
+	RuntimeExt     string              `yaml:"x-gbnt-runtime"` // Optional Gubernator service runtime extension
+	XRuntime       string              `yaml:"x-runtime"`      // Alternative service runtime extension
+	Ports          []string            `yaml:"ports"`          // e.g. ["8080:80"]
+	Environment    EnvSlice            `yaml:"environment"`    // handles both list and map formats
+	EnvMap         map[string]string   `yaml:"environment_map,omitempty"`
+	Volumes        []string            `yaml:"volumes"`     // e.g. ["./data:/app/data"]
+	DNS            StringOrSlice       `yaml:"dns"`         // e.g. ["192.168.252.39"] or "192.168.252.39"
+	DnsSearch      StringOrSlice       `yaml:"dns_search"`  // e.g. ["gbnt.local"]
+	Command        CommandVal          `yaml:"command"`     // handles both string and list formats
+	Labels         LabelsMap           `yaml:"labels"`      // handles service labels (e.g. gbnt.slo.*, gbnt.unikernel.*)
+	Healthcheck    *ComposeHealthcheck `yaml:"healthcheck"` // Standard Compose healthcheck block
 	Cpus           FlexString        `yaml:"cpus"`
 	MemLimit       FlexString        `yaml:"mem_limit"`
 	MemReservation FlexString        `yaml:"mem_reservation"`
@@ -473,6 +525,7 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 				Image:             srvDef.Image,
 				Runtime:           svcRuntime,
 				UnikernelConfig:   ukCfg,
+				Healthcheck:       convertComposeHealthcheck(srvDef.Healthcheck),
 				DesiredReplicas:   replicas,
 				Constraints:       constraints,
 				Ports:             srvDef.Ports,
@@ -1152,6 +1205,7 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			Image:             srvDef.Image,
 			Runtime:           meta.runtime,
 			UnikernelConfig:   meta.ukCfg,
+			Healthcheck:       convertComposeHealthcheck(srvDef.Healthcheck),
 			DesiredReplicas:   replicas,
 			Constraints:       constraints,
 			Ports:             srvDef.Ports,
@@ -1220,6 +1274,19 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 		return nil, nil, fmt.Errorf("failed to persist stack %q: %w", stackName, err)
 	}
 
+	// Sync Git-backed volumes BEFORE scheduling tasks so initial v1 mounts the immutable release directory.
+	var gitSnaps []db.GitVolumeSnapshot
+	var gitVolOverrides map[string]string
+	initialRevNum := rollout.NextRevisionNumber(stack.Name)
+	if gitSpecs, gerr := gitsync.ParseComposeGitVolumes(composeRaw); gerr == nil && len(gitSpecs) > 0 {
+		var nodes []db.Node
+		db.DB.Where("status IN ?", []string{"active", "ready"}).Find(&nodes)
+		if sn, ov, serr := gitsync.SyncServiceGitVolumes(stack.Name, initialRevNum, gitSpecs, nil, nodes); serr == nil {
+			gitSnaps = sn
+			gitVolOverrides = ov
+		}
+	}
+
 	for i := range pending {
 		service := &pending[i].service
 		srvDef := pending[i].srvDef
@@ -1260,13 +1327,25 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 				}
 			}
 
-			ScheduleServiceWithSpread(service, serviceTargetNode, serviceSpread)
+			if len(gitVolOverrides) > 0 {
+				for r := 0; r < replicas; r++ {
+					ScheduleRolloutTask(service, serviceTargetNode, "blue", initialRevNum, db.TrafficServing, gitVolOverrides)
+				}
+			} else {
+				ScheduleServiceWithSpread(service, serviceTargetNode, serviceSpread)
+			}
 		} else {
 			// Single-host atomic placement
+			tn := ""
 			if selectedNode != nil {
-				ScheduleService(service, selectedNode.ID)
+				tn = selectedNode.ID
+			}
+			if len(gitVolOverrides) > 0 {
+				for r := 0; r < replicas; r++ {
+					ScheduleRolloutTask(service, tn, "blue", initialRevNum, db.TrafficServing, gitVolOverrides)
+				}
 			} else {
-				ScheduleService(service, "")
+				ScheduleService(service, tn)
 			}
 		}
 	}
@@ -1277,6 +1356,27 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 	for _, task := range lateTasks {
 		_ = stopTaskOnNode(task)
 	}
+
+	// Record immutable StackRevision for Rollback/Rollforward history (preserving Stack.ID rotation behavior for recreate)
+	imgDigests := make(map[string]string, len(pending))
+	for _, p := range pending {
+		imgDigests[p.service.Name] = p.service.Image
+	}
+	trigger := "deploy"
+	if hasExisting {
+		trigger = "redeploy"
+	}
+	initialSlot := ""
+	if len(gitVolOverrides) > 0 {
+		initialSlot = "blue"
+	}
+	_, _ = rollout.RecordRevision(&stack, composeRaw, imgDigests, gitSnaps, rollout.RevisionOptions{
+		Strategy:       rollout.StrategyRecreate,
+		Slot:           initialSlot,
+		TriggerSource:  trigger,
+		Actor:          "api",
+		ParentRevision: existingStack.CurrentRevision,
+	})
 
 	// Trigger generation of Prometheus SLO rules
 	_ = slo.SyncSLORulesToPrometheus(db.DB)
@@ -1654,6 +1754,16 @@ func ScheduleSingleReplica(service *db.Service, targetNode string) *db.Task {
 // ScheduleSingleReplicaWithSpread assigns one replica of a service to a cluster node,
 // respecting hardware affinity (GPU, arch, role), host constraints, and anti-affinity spread.
 func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spread bool, assignedNodeIDs map[string]int) *db.Task {
+	return scheduleTaskInternal(service, targetNode, spread, assignedNodeIDs, "", 0, "", nil)
+}
+
+// ScheduleRolloutTask atomically registers volume and service overrides BEFORE inserting the pending task row,
+// preventing the executor from racing and launching the container with stale volumes or service spec.
+func ScheduleRolloutTask(service *db.Service, targetNode string, slot string, revision int, trafficState string, volOverrides map[string]string) *db.Task {
+	return scheduleTaskInternal(service, targetNode, false, make(map[string]int), slot, revision, trafficState, volOverrides)
+}
+
+func scheduleTaskInternal(service *db.Service, targetNode string, spread bool, assignedNodeIDs map[string]int, slot string, revision int, trafficState string, volOverrides map[string]string) *db.Task {
 	var selectedNode *db.Node
 
 	if targetNode != "" && targetNode != "auto" {
@@ -1774,12 +1884,22 @@ func ScheduleSingleReplicaWithSpread(service *db.Service, targetNode string, spr
 
 	if selectedNode != nil {
 		assignedNodeIDs[selectedNode.ID]++
+		taskID := uuid.New().String()
+		if len(volOverrides) > 0 {
+			rollout.SetTaskVolumeOverrides(taskID, volOverrides)
+		}
+		if slot != "" || revision > 0 || len(volOverrides) > 0 {
+			rollout.SetTaskServiceOverride(taskID, *service)
+		}
 		task := db.Task{
-			ID:                uuid.New().String(),
+			ID:                taskID,
 			ServiceID:         service.ID,
 			NodeID:            selectedNode.ID,
 			Runtime:           taskRuntime,
 			Status:            "pending", // executor will pick this up
+			Slot:              slot,
+			Revision:          revision,
+			TrafficState:      trafficState,
 			CpuLimit:          service.CpuLimit,
 			MemoryLimit:       service.MemoryLimit,
 			CpuReservation:    service.CpuReservation,

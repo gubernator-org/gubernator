@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/examples"
+	"github.com/gubernator-org/gubernator/internal/rollout"
+	"github.com/gubernator-org/gubernator/internal/secrets"
 	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
@@ -51,6 +54,11 @@ func startLocalExecutor(ctx context.Context) {
 
 			if isSystemStack(svc.StackID) || strings.HasPrefix(task.ID, "sre-") || strings.HasPrefix(task.ID, "core-") {
 				continue
+			}
+
+			// Honor incoming rollout service spec override before the DB switch commits.
+			if ov, ok := rollout.GetTaskServiceOverride(task.ID); ok && ov != nil {
+				svc = *ov
 			}
 
 			var targetNode db.Node
@@ -131,7 +139,14 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	// 2. Build docker run arguments with safe single quoting directly on gbnt-net with network aliases
 	var dockerArgs []string
 	dockerArgs = append(dockerArgs, "sudo", "docker", "run", "-d", "--restart", "unless-stopped", "--network", "'gbnt-net'", "--name", fmt.Sprintf("'%s'", containerName), "-l", fmt.Sprintf("'gbnt.task.id=%s'", task.ID))
+	if task.Revision > 0 {
+		dockerArgs = append(dockerArgs, "-l", fmt.Sprintf("'gbnt.stack.revision=%d'", task.Revision))
+	}
+	if task.Slot != "" {
+		dockerArgs = append(dockerArgs, "-l", fmt.Sprintf("'gbnt.stack.slot=%s'", task.Slot))
+	}
 
+	isolateDNS := task.TrafficState == db.TrafficVerifying || task.TrafficState == db.TrafficPreview
 	cleanSvcAlias := aqueducts.SanitizeDNSLabel(svc.Name)
 	var cleanStackAlias string
 	var stack db.Stack
@@ -139,17 +154,32 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 		cleanStackAlias = aqueducts.SanitizeDNSLabel(stack.Name)
 	}
 	if cleanSvcAlias != "" {
-		dockerArgs = append(dockerArgs,
-			"--network-alias", fmt.Sprintf("'%s'", cleanSvcAlias),
-			"--network-alias", fmt.Sprintf("'%s.gbnt'", cleanSvcAlias),
-			"--network-alias", fmt.Sprintf("'%s.gbnt.local'", cleanSvcAlias),
-		)
-		if cleanStackAlias != "" {
+		if isolateDNS && task.Slot != "" {
+			scoped := fmt.Sprintf("%s-%s", cleanSvcAlias, task.Slot)
 			dockerArgs = append(dockerArgs,
-				"--network-alias", fmt.Sprintf("'%s.%s'", cleanSvcAlias, cleanStackAlias),
-				"--network-alias", fmt.Sprintf("'%s.%s.gbnt'", cleanSvcAlias, cleanStackAlias),
-				"--network-alias", fmt.Sprintf("'%s.%s.gbnt.local'", cleanSvcAlias, cleanStackAlias),
+				"--network-alias", fmt.Sprintf("'%s'", scoped),
+				"--network-alias", fmt.Sprintf("'%s.gbnt'", scoped),
+				"--network-alias", fmt.Sprintf("'%s.gbnt.local'", scoped),
 			)
+			if cleanStackAlias != "" {
+				dockerArgs = append(dockerArgs,
+					"--network-alias", fmt.Sprintf("'%s.%s'", scoped, cleanStackAlias),
+					"--network-alias", fmt.Sprintf("'%s.%s.gbnt.local'", scoped, cleanStackAlias),
+				)
+			}
+		} else {
+			dockerArgs = append(dockerArgs,
+				"--network-alias", fmt.Sprintf("'%s'", cleanSvcAlias),
+				"--network-alias", fmt.Sprintf("'%s.gbnt'", cleanSvcAlias),
+				"--network-alias", fmt.Sprintf("'%s.gbnt.local'", cleanSvcAlias),
+			)
+			if cleanStackAlias != "" {
+				dockerArgs = append(dockerArgs,
+					"--network-alias", fmt.Sprintf("'%s.%s'", cleanSvcAlias, cleanStackAlias),
+					"--network-alias", fmt.Sprintf("'%s.%s.gbnt'", cleanSvcAlias, cleanStackAlias),
+					"--network-alias", fmt.Sprintf("'%s.%s.gbnt.local'", cleanSvcAlias, cleanStackAlias),
+				)
+			}
 		}
 	}
 
@@ -166,12 +196,24 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	for _, p := range svc.Ports {
 		dockerArgs = append(dockerArgs, "-p", fmt.Sprintf("'%s'", strings.ReplaceAll(p, "'", "'\\''")))
 	}
-	for _, e := range svc.Env {
+	resolvedRemoteEnv, injectedRemoteSecrets, secErr := secrets.ResolveContainerEnv(svc.Env, svc.Constraints, stack.Name)
+	if secErr != nil {
+		slog.Error("praetorian guard: secret resolution failed for remote task", "task_id", task.ID[:8], "service", svc.Name, "err", secErr)
+		db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+			"status": "failed",
+			"error":  secErr.Error(),
+		})
+		return
+	}
+	if len(injectedRemoteSecrets) > 0 {
+		slog.Info("praetorian guard: injected secrets into remote task", "task_id", task.ID[:8], "service", svc.Name, "secrets", injectedRemoteSecrets)
+	}
+	for _, e := range resolvedRemoteEnv {
 		dockerArgs = append(dockerArgs, "-e", fmt.Sprintf("'%s'", strings.ReplaceAll(e, "'", "'\\''")))
 	}
 
 	hasEnv := func(prefix string) bool {
-		for _, e := range svc.Env {
+		for _, e := range resolvedRemoteEnv {
 			if strings.HasPrefix(e, prefix+"=") {
 				return true
 			}
@@ -220,8 +262,23 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 		dockerArgs = append(dockerArgs, "--dns-search", "'gbnt.local'")
 	}
 
+	volOverrides := rollout.GetTaskVolumeOverrides(task.ID)
+	resolvedVolumes := make([]string, 0, len(svc.Volumes))
 	for _, v := range svc.Volumes {
+		if len(volOverrides) > 0 {
+			parts := strings.Split(v, ":")
+			if len(parts) > 0 && strings.HasPrefix(parts[0], "/") {
+				if ov, ok := volOverrides[filepath.Clean(parts[0])]; ok && ov != "" {
+					parts[0] = ov
+					v = strings.Join(parts, ":")
+				}
+			}
+		}
+		resolvedVolumes = append(resolvedVolumes, v)
 		dockerArgs = append(dockerArgs, "-v", fmt.Sprintf("'%s'", strings.ReplaceAll(v, "'", "'\\''")))
+	}
+	for _, hcArg := range docker.HealthcheckArgs(svc.Healthcheck) {
+		dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(hcArg, "'", "'\\''")))
 	}
 	dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(svc.Image, "'", "'\\''")))
 	if svc.Command != "" {
@@ -232,7 +289,7 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 
 	var prepCmds []string
 	syncDirs := map[string]bool{}
-	for _, v := range svc.Volumes {
+	for _, v := range resolvedVolumes {
 		parts := strings.Split(v, ":")
 		if len(parts) > 0 && strings.HasPrefix(parts[0], "/") {
 			if strings.HasPrefix(parts[0], "/var/contenedores/fiware-smart-city") {
@@ -418,7 +475,24 @@ func executeTask(task db.Task, svc db.Service) {
 		"error":  "Starting container...",
 	})
 
-	localEnv := append([]string{}, svc.Env...)
+	var stack db.Stack
+	var cleanStackName string
+	if err := db.DB.First(&stack, "id = ?", svc.StackID).Error; err == nil {
+		cleanStackName = aqueducts.SanitizeDNSLabel(stack.Name)
+	}
+
+	localEnv, injectedLocalSecrets, secErr := secrets.ResolveContainerEnv(svc.Env, svc.Constraints, stack.Name)
+	if secErr != nil {
+		slog.Error("praetorian guard: secret resolution failed for local task", "task_id", task.ID[:8], "service", svc.Name, "err", secErr)
+		db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+			"status": "failed",
+			"error":  secErr.Error(),
+		})
+		return
+	}
+	if len(injectedLocalSecrets) > 0 {
+		slog.Info("praetorian guard: injected secrets into local task", "task_id", task.ID[:8], "service", svc.Name, "secrets", injectedLocalSecrets)
+	}
 	hasLocalEnv := func(prefix string) bool {
 		for _, e := range localEnv {
 			if strings.HasPrefix(e, prefix+"=") {
@@ -451,12 +525,6 @@ func executeTask(task db.Task, svc db.Service) {
 		}
 	}
 
-	var stack db.Stack
-	var cleanStackName string
-	if err := db.DB.First(&stack, "id = ?", svc.StackID).Error; err == nil {
-		cleanStackName = aqueducts.SanitizeDNSLabel(stack.Name)
-	}
-
 	cfg := docker.ContainerConfig{
 		TaskID:            task.ID,
 		Image:             svc.Image,
@@ -471,6 +539,11 @@ func executeTask(task db.Task, svc db.Service) {
 		MemoryReservation: svc.MemoryReservation,
 		ServiceName:       aqueducts.SanitizeDNSLabel(svc.Name),
 		StackName:         cleanStackName,
+		Slot:              task.Slot,
+		Revision:          task.Revision,
+		IsolateDNS:        task.TrafficState == db.TrafficVerifying || task.TrafficState == db.TrafficPreview,
+		VolumeOverrides:   rollout.GetTaskVolumeOverrides(task.ID),
+		Healthcheck:       svc.Healthcheck,
 	}
 
 	containerName, ip, err := docker.StartContainer(cfg)

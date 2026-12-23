@@ -44,8 +44,11 @@ import (
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/ebpf"
 	"github.com/gubernator-org/gubernator/internal/examples"
+	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/monitor"
 	"github.com/gubernator-org/gubernator/internal/nodemanager"
+	"github.com/gubernator-org/gubernator/internal/rollout"
+	"github.com/gubernator-org/gubernator/internal/secrets"
 	"github.com/gubernator-org/gubernator/internal/security"
 	"github.com/gubernator-org/gubernator/internal/slo"
 	"github.com/gubernator-org/gubernator/internal/storage"
@@ -595,6 +598,12 @@ func StartDashboard() {
 		// Unified Continuous Compliance & Regulatory Suite
 		api.GET("/security/compliance/overview", auth.RequireRole(auth.RoleAdmin, auth.RoleAuditor, auth.RoleOperator, auth.RoleReadOnly), complianceOverviewHandler)
 		api.POST("/security/compliance/evaluate-all", auth.RequireRole(auth.RoleAdmin, auth.RoleAuditor, auth.RoleOperator), complianceEvaluateAllHandler)
+		api.GET("/security/pcidss/status", auth.RequireRole(auth.RoleAdmin, auth.RoleAuditor, auth.RoleOperator, auth.RoleReadOnly), pcidssStatusHandler)
+		api.GET("/security/pcidss/report", auth.RequireRole(auth.RoleAdmin, auth.RoleAuditor, auth.RoleOperator, auth.RoleReadOnly), pcidssReportHandler)
+		api.GET("/security/soc2/status", auth.RequireRole(auth.RoleAdmin, auth.RoleAuditor, auth.RoleOperator, auth.RoleReadOnly), soc2StatusHandler)
+		api.GET("/security/soc2/report", auth.RequireRole(auth.RoleAdmin, auth.RoleAuditor, auth.RoleOperator, auth.RoleReadOnly), soc2ReportHandler)
+		api.POST("/security/compliance/remediate", auth.RequireRole(auth.RoleAdmin), complianceRemediateHandler)
+		api.POST("/security/compliance/remediate-all", auth.RequireRole(auth.RoleAdmin), complianceRemediateAllHandler)
 
 		// Read-only queries (Accessible to admin, operator, readonly)
 		api.GET("/state", stateHandler)
@@ -621,7 +630,10 @@ func StartDashboard() {
 		api.GET("/slo/history", sloHistoryHandler)
 		api.GET("/slo/red", sloREDMetricsHandler)
 		api.GET("/slo/notify/config", sloGetNotifyConfigHandler)
-		api.GET("/monitor/profiles", getMonitorProfilesHandler)
+		api.GET("/modules", getModulesHandler)
+		api.GET("/secrets", listSecretsHandler)
+		api.GET("/secrets/vault/status", vaultStatusHandler)
+		api.GET("/ha/status", haStatusWebHandler)
 		api.GET("/caddy/status", caddyStatusHandler)
 		api.GET("/caddy/routes", caddyRoutesHandler)
 		api.GET("/caddy/certs", caddyCertsHandler)
@@ -683,6 +695,22 @@ func StartDashboard() {
 		api.POST("/stack/:id/stop", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stopStackHandler)
 		api.POST("/stack/:id/start", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), startStackHandler)
 		api.POST("/stack/:id/reconcile", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), reconcileStackWebHandler)
+		api.GET("/stack/:id/revisions", stackRevisionsWebHandler)
+		api.GET("/stack/:id/revisions/:rev", stackRevisionDetailWebHandler)
+		api.POST("/stack/:id/rollback", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackRollbackWebHandler)
+		api.POST("/stack/:id/rollforward", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackRollforwardWebHandler)
+		api.POST("/stack/:id/promote", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackPromoteWebHandler)
+		api.POST("/stack/:id/abort", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackAbortRolloutWebHandler)
+		api.POST("/stack/:id/prune-standby", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackPruneStandbyWebHandler)
+		api.GET("/stack/:id/rollout-status", stackRolloutStatusWebHandler)
+		api.GET("/stack/:id/updates", stackUpdatesWebHandler)
+		api.POST("/stack/:id/update", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackUpdateApplyWebHandler)
+		api.POST("/stack/:id/git-config", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackGitConfigWebHandler)
+		api.POST("/stack/:id/git-sync", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), stackGitSyncWebHandler)
+		api.GET("/git/credentials", gitCredentialsListWebHandler)
+		api.POST("/git/credentials", auth.RequireRole(auth.RoleAdmin), gitCredentialCreateWebHandler)
+		api.DELETE("/git/credentials/:id", auth.RequireRole(auth.RoleAdmin), gitCredentialDeleteWebHandler)
+		api.POST("/git/test", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), gitTestConnectionWebHandler)
 		api.POST("/tasks/prune", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), pruneTasksWebHandler)
 		api.POST("/stack", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), deployStackHandler)
 		api.POST("/stack/save", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), saveStackHandler)
@@ -728,7 +756,17 @@ func StartDashboard() {
 		api.POST("/scope/enable", auth.RequireRole(auth.RoleAdmin), scopeEnableHandler)
 		api.POST("/scope/disable", auth.RequireRole(auth.RoleAdmin), scopeDisableHandler)
 		api.POST("/scope/update", auth.RequireRole(auth.RoleAdmin), scopeUpdateHandler)
-		api.POST("/monitor/profiles/switch", auth.RequireRole(auth.RoleAdmin), switchMonitorProfileHandler)
+		api.POST("/modules/:id/toggle", auth.RequireRole(auth.RoleAdmin), toggleModuleHandler)
+		api.POST("/secrets", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), upsertSecretHandler)
+		api.DELETE("/secrets/:id", auth.RequireRole(auth.RoleAdmin), deleteSecretHandler)
+		api.POST("/secrets/vault/sync", auth.RequireRole(auth.RoleAdmin), vaultSyncHandler)
+		api.GET("/secrets/vault/token", auth.RequireRole(auth.RoleAdmin), vaultTokenHandler)
+		api.POST("/ha/join", auth.RequireRole(auth.RoleAdmin), haJoinWebHandler)
+		api.POST("/ha/promote/:id", auth.RequireRole(auth.RoleAdmin), haPromoteWebHandler)
+		api.POST("/ha/demote/:id", auth.RequireRole(auth.RoleAdmin), haDemoteWebHandler)
+		api.POST("/ha/failover", auth.RequireRole(auth.RoleAdmin), haFailoverWebHandler)
+		api.POST("/ha/snapshot", auth.RequireRole(auth.RoleAdmin), haSnapshotWebHandler)
+		api.POST("/ha/recover-single", auth.RequireRole(auth.RoleAdmin), haRecoverSingleWebHandler)
 		api.POST("/update/apply", auth.RequireRole(auth.RoleAdmin), updateApplyHandler)
 		api.POST("/system/update/apply", auth.RequireRole(auth.RoleAdmin), updateApplyHandler)
 		api.POST("/slo/sync", auth.RequireRole(auth.RoleAdmin), sloSyncHandler)
@@ -837,6 +875,18 @@ func StartDashboard() {
 		api.POST("/images/prune", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imagePruneHandler)
 		api.POST("/images/build", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imageBuildHandler)
 		api.POST("/images/distribute", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imageDistributeHandler)
+		api.POST("/images/upload", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imageUploadWebHandler)
+		api.GET("/images/export", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imageExportWebHandler)
+		api.POST("/images/pull", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imagePullWebHandler)
+		api.POST("/images/push", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), imagePushWebHandler)
+		api.GET("/registries", registryListWebHandler)
+		api.POST("/registries", auth.RequireRole(auth.RoleAdmin), registryCreateWebHandler)
+		api.DELETE("/registries/:id", auth.RequireRole(auth.RoleAdmin), registryDeleteWebHandler)
+		api.POST("/registries/test", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), registryTestRawWebHandler)
+		api.POST("/registries/:id/test", auth.RequireRole(auth.RoleAdmin, auth.RoleOperator), registryTestByIDWebHandler)
+		api.POST("/registries/:id/sync", auth.RequireRole(auth.RoleAdmin), registrySyncWebHandler)
+		api.GET("/registries/:id/catalog", registryCatalogWebHandler)
+		api.POST("/registries/deploy-local", auth.RequireRole(auth.RoleAdmin), registryDeployLocalWebHandler)
 	}
 
 	// Serve the Flutter web app — SPA routing
@@ -846,6 +896,17 @@ func StartDashboard() {
 		return
 	}
 	fileServer := http.FileServer(http.FS(flutterContent))
+
+	// Evict any legacy Flutter Service Worker caches so browsers always load the active release bundle.
+	r.GET("/flutter_service_worker.js", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+		c.Header("Pragma", "no-cache")
+		c.Header("Expires", "0")
+		c.Data(http.StatusOK, "application/javascript; charset=utf-8", []byte(
+			"self.addEventListener('install',()=>self.skipWaiting());"+
+				"self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.map(k=>caches.delete(k)))).then(()=>self.registration.unregister()));});",
+		))
+	})
 
 	// Serve root path
 	r.GET("/", func(c *gin.Context) {
@@ -1221,7 +1282,7 @@ func stateHandler(c *gin.Context) {
 		"dns_records":        getDNSRecords(),
 		"caddy_status":       caddy.Status(),
 		"caddyfile":          caddyfileContent,
-		"active_sre_profile": monitor.GetActiveProfile(),
+		"modules":            secrets.BuildClusterModulesState(),
 		"version":            GetVersion(),
 		"cluster_domain":     db.GetClusterDomain(),
 		"cluster_join_token": joinToken,
@@ -2802,6 +2863,40 @@ func redeployStackHandler(c *gin.Context) {
 
 	composeRaw := stack.RawComposeFile
 
+	// If stack resolves to Zero-Downtime (blue-green / rolling), route through the unified rollout engine.
+	policy := rollout.ParseComposeDeployPolicy(composeRaw, c.Query("strategy"), stack.NodeID == "multi-host")
+	if policy.Strategy == rollout.StrategyBlueGreen || policy.Strategy == rollout.StrategyRolling {
+		sess := auth.ExtractUserSession(c)
+		actor := "web-user"
+		if sess != nil {
+			actor = sess.Username
+		}
+		res, err := rollout.ExecuteRollout(c.Request.Context(), rollout.RolloutRequest{
+			StackIDOrName: stack.ID,
+			ComposeRaw:    composeRaw,
+			Strategy:      c.Query("strategy"),
+			TriggerSource: "redeploy",
+			Actor:         actor,
+			ChangeNote:    fmt.Sprintf("Zero-Downtime %s redeploy via Dashboard", policy.Strategy),
+		})
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "warning": policy.Warning})
+			return
+		}
+		logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", res.Message)
+		c.JSON(http.StatusOK, gin.H{
+			"status":           res.RolloutStatus,
+			"stack_id":         id,
+			"revision_number":  res.RevisionNumber,
+			"strategy":         res.Strategy,
+			"active_slot":      res.ActiveSlot,
+			"preview_host":     res.PreviewHost,
+			"warning":          res.Warning,
+			"message":          res.Message,
+		})
+		return
+	}
+
 	// 1. Parse the (potentially updated) compose YAML
 	var compose composeFile
 	if err := yaml.Unmarshal([]byte(composeRaw), &compose); err != nil {
@@ -2889,9 +2984,24 @@ func redeployStackHandler(c *gin.Context) {
 	if sess != nil {
 		actor = sess.Username
 	}
+	var gitSnaps []db.GitVolumeSnapshot
+	if gitSpecs, gerr := gitsync.ParseComposeGitVolumes(composeRaw); gerr == nil && len(gitSpecs) > 0 {
+		var nodes []db.Node
+		db.DB.Where("status IN ?", []string{"active", "ready"}).Find(&nodes)
+		if sn, _, serr := gitsync.SyncServiceGitVolumes(stack.Name, rollout.NextRevisionNumber(stack.Name), gitSpecs, nil, nodes); serr == nil {
+			gitSnaps = sn
+		}
+	}
+	imgDigests := rollout.ResolveImageDigests(composeRaw, stack.NodeID)
+	_, _ = rollout.RecordRevision(&stack, composeRaw, imgDigests, gitSnaps, rollout.RevisionOptions{
+		Strategy:      rollout.StrategyRecreate,
+		TriggerSource: "redeploy",
+		Actor:         actor,
+		ChangeNote:    strings.Join(summary, ", "),
+	})
 	logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", fmt.Sprintf("Redeployed stack '%s' (%s)", stack.Name, strings.Join(summary, ", ")))
 
-	c.JSON(http.StatusOK, gin.H{"status": "redeployed", "stack_id": id, "changes": summary})
+	c.JSON(http.StatusOK, gin.H{"status": "redeployed", "stack_id": id, "changes": summary, "revision_number": stack.CurrentRevision})
 }
 
 // redeploySREStack handles redeploy for the special SRE Monitor stack.
@@ -4711,47 +4821,6 @@ func scopeUpdateHandler(c *gin.Context) {
 		"message": "Weave Scope image pulled and updated successfully",
 		"output":  out,
 		"status":  monitor.GetScopeStatus(hostIP),
-	})
-}
-
-func getMonitorProfilesHandler(c *gin.Context) {
-	profiles := monitor.ListProfiles()
-	activeID := monitor.GetActiveProfile()
-	c.JSON(http.StatusOK, gin.H{
-		"profiles":       profiles,
-		"active_profile": activeID,
-	})
-}
-
-type SwitchProfileRequest struct {
-	Profile string `json:"profile" binding:"required"`
-}
-
-func switchMonitorProfileHandler(c *gin.Context) {
-	var req SwitchProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid profile request: " + err.Error()})
-		return
-	}
-
-	webUser := os.Getenv("GBNT_WEB_USER")
-	webPass := os.Getenv("GBNT_WEB_PASSWORD")
-	if webUser == "" {
-		webUser = "admin"
-	}
-	if webPass == "" {
-		webPass = "admin"
-	}
-
-	if err := monitor.SwitchProfile(req.Profile, webUser, webPass); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to switch profile: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message":        "SRE Observability profile switched successfully",
-		"active_profile": monitor.GetActiveProfile(),
-		"profiles":       monitor.ListProfiles(),
 	})
 }
 

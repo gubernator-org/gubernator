@@ -24,7 +24,7 @@ swagger:
 
 ## flutter: build Flutter Web dashboard and copy assets to internal/web/flutter (trimming unused Wasm/debug symbols)
 flutter:
-	cd web-ui && flutter build web --release --base-href "/"
+	cd web-ui && flutter build web --release --base-href "/" --pwa-strategy=none
 	rm -rf internal/web/flutter/*
 	cp -R web-ui/build/web/* internal/web/flutter/
 	rm -rf internal/web/flutter/canvaskit/skwasm* \

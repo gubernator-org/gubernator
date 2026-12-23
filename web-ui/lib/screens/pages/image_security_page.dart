@@ -1,3 +1,4 @@
+import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,6 +9,10 @@ import '../../widgets/image_history_dialog.dart';
 import '../../widgets/image_build_dialog.dart';
 import '../../widgets/sign_image_dialog.dart';
 import '../../widgets/image_distribute_dialog.dart';
+import '../../widgets/image_upload_dialog.dart';
+import '../../widgets/image_pull_dialog.dart';
+import '../../widgets/image_push_dialog.dart';
+import '../../widgets/registry_manager_dialog.dart';
 
 part 'image_security/image_vulnerabilities_sbom_part.dart';
 part 'image_security/image_signatures_policies_part.dart';
@@ -201,10 +206,58 @@ class _ImageSecurityPageState extends State<ImageSecurityPage> with SingleTicker
                   ),
                 ),
                 const SizedBox(width: 12),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('Refresh'),
-                  onPressed: _loadAllData,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.dns_outlined, size: 16),
+                      label: const Text('Registries'),
+                      onPressed: () => showDialog(
+                        context: context,
+                        builder: (_) => RegistryManagerDialog(
+                          nodes: widget.state.nodes,
+                          onChanged: () {
+                            _loadAllData();
+                            widget.onRefresh();
+                          },
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.upload_file, size: 16, color: Color(0xFF38BDF8)),
+                      label: const Text('Upload .tar'),
+                      onPressed: () => showDialog(
+                        context: context,
+                        builder: (_) => ImageUploadDialog(
+                          nodes: widget.state.nodes,
+                          onSuccess: () {
+                            _loadAllData();
+                            widget.onRefresh();
+                          },
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.cloud_download_outlined, size: 16, color: Color(0xFF10B981)),
+                      label: const Text('Pull'),
+                      onPressed: () => showDialog(
+                        context: context,
+                        builder: (_) => ImagePullDialog(
+                          nodes: widget.state.nodes,
+                          onSuccess: () {
+                            _loadAllData();
+                            widget.onRefresh();
+                          },
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Refresh'),
+                      onPressed: _loadAllData,
+                    ),
+                  ],
                 ),
               ],
             ),
