@@ -2996,6 +2996,8 @@ func redeployStackHandler(c *gin.Context) {
 		db.DB.Where("status IN ?", []string{"active", "ready"}).Find(&nodes)
 		if sn, _, serr := gitsync.SyncServiceGitVolumes(stack.Name, rollout.NextRevisionNumber(stack.Name), gitSpecs, nil, nodes); serr == nil {
 			gitSnaps = sn
+		} else {
+			slog.Error("git volume sync failed, deploying without updated content", "stack", stack.Name, "err", serr)
 		}
 	}
 	imgDigests := rollout.ResolveImageDigests(composeRaw, stack.NodeID)
