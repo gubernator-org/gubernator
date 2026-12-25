@@ -355,17 +355,7 @@ func pruneOldReleases(releasesRoot string, keep int) {
 }
 
 func isSharedStorageRoot() bool {
-	if db.DB == nil {
-		return false
-	}
-	var mountCount int64
-	db.DB.Model(&db.StorageMount{}).Where("mount_point = ? AND status = ?", defaultStorageRoot, "mounted").Count(&mountCount)
-	if mountCount > 0 {
-		return true
-	}
-	var glusterCount int64
-	db.DB.Model(&db.ManagedGlusterVolume{}).Where("mount_point = ? AND status = ?", defaultStorageRoot, "started").Count(&glusterCount)
-	return glusterCount > 0
+	return storage.IsSharedPath(defaultStorageRoot)
 }
 
 func distributeDirToWorker(workerIP, dirPath string) error {
