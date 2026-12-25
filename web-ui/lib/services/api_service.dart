@@ -211,6 +211,7 @@ class ApiService {
 
   /// Saves updated compose YAML for a stack.
   static Future<bool> updateStackCompose(String id, String compose) => ClusterApi.updateStackCompose(id, compose);
+  static Future<List<String>> updateStackComposeWarnings(String id, String compose) => ClusterApi.updateStackComposeWarnings(id, compose);
 
   /// Fetches user settings from the backend.
   static Future<Map<String, dynamic>> getSettings() => ClusterApi.getSettings();

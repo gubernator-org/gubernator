@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
+	composespec "github.com/gubernator-org/gubernator/internal/compose"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/examples"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
@@ -95,33 +96,8 @@ func (l *LabelsMap) UnmarshalYAML(value *yaml.Node) error {
 	return fmt.Errorf("invalid labels format: must be a list or map")
 }
 
-// CommandVal handles both scalar string (e.g. "caddy run") and sequence list (e.g. ["caddy", "run"]) formats for command in YAML.
-type CommandVal string
-
-func (c *CommandVal) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		*c = CommandVal(value.Value)
-		return nil
-	}
-	if value.Kind == yaml.SequenceNode {
-		var list []string
-		if err := value.Decode(&list); err != nil {
-			return err
-		}
-		var parts []string
-		for _, item := range list {
-			if strings.ContainsAny(item, " \t\n\"'") {
-				escaped := strings.ReplaceAll(item, "'", "'\\''")
-				parts = append(parts, fmt.Sprintf("'%s'", escaped))
-			} else {
-				parts = append(parts, item)
-			}
-		}
-		*c = CommandVal(strings.Join(parts, " "))
-		return nil
-	}
-	return nil
-}
+// CommandVal handles both scalar string and sequence list formats for command in YAML.
+type CommandVal = composespec.Command
 
 // FlexString handles both scalar strings ("1.0", "2G") and numbers (1.0, 2, 512) in YAML.
 type FlexString string
@@ -256,6 +232,8 @@ func convertComposeHealthcheck(hc *ComposeHealthcheck) *db.HealthcheckConfig {
 // ComposeService maps a docker-compose service definition, capturing all
 // fields needed to run a container or unikernel: image, runtime, replicas, ports, env, volumes, command, placement.
 type ComposeService struct {
+	composespec.Options `yaml:",inline"`
+
 	Image          string              `yaml:"image"`
 	Runtime        string              `yaml:"runtime"`        // Standard Compose runtime field (e.g. "unikernel", "runc", "docker")
 	RuntimeExt     string              `yaml:"x-gbnt-runtime"` // Optional Gubernator service runtime extension
@@ -308,7 +286,7 @@ type StackDeployRequest struct {
 // @Accept json
 // @Produce json
 // @Param request body StackDeployRequest true "Stack Deploy Request"
-// @Success 200 {object} map[string]string
+// @Success 200 {object} map[string]interface{} "stack_id, name and, when settings have no effect, warnings"
 // @Failure 400 {object} map[string]string
 // @Failure 409 {object} map[string]interface{}
 // @Router /v1/stack/deploy [post]
@@ -344,6 +322,9 @@ func StackDeployHandler(c *gin.Context) {
 	if len(conflicts) > 0 {
 		resp["remapped_conflicts"] = conflicts
 	}
+	if warnings := composespec.StackWarnings(stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -369,12 +350,16 @@ func StackSaveHandler(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"message":  "Stack saved successfully (draft mode, containers not deployed)",
 		"stack_id": stack.ID,
 		"name":     stack.Name,
 		"status":   "saved",
-	})
+	}
+	if warnings := composespec.StackWarnings(stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // SaveStackRaw parses compose YAML, creates or updates the db.Stack and db.Service records,
@@ -526,6 +511,7 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 				Runtime:           svcRuntime,
 				UnikernelConfig:   ukCfg,
 				Healthcheck:       convertComposeHealthcheck(srvDef.Healthcheck),
+				Options:           srvDef.Container(),
 				DesiredReplicas:   replicas,
 				Constraints:       constraints,
 				Ports:             srvDef.Ports,
@@ -1206,6 +1192,7 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			Runtime:           meta.runtime,
 			UnikernelConfig:   meta.ukCfg,
 			Healthcheck:       convertComposeHealthcheck(srvDef.Healthcheck),
+			Options:           srvDef.Container(),
 			DesiredReplicas:   replicas,
 			Constraints:       constraints,
 			Ports:             srvDef.Ports,
@@ -1380,6 +1367,8 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 
 	// Trigger generation of Prometheus SLO rules
 	_ = slo.SyncSLORulesToPrometheus(db.DB)
+
+	composespec.LogWarnings(stackName, composespec.StackWarnings(&stack))
 
 	stacksDir := examples.DefaultServerStacksDir()
 	if err := os.MkdirAll(stacksDir, 0755); err == nil {

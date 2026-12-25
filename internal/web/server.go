@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -39,6 +40,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/auth"
 	"github.com/gubernator-org/gubernator/internal/autoscaler"
 	"github.com/gubernator-org/gubernator/internal/caddy"
+	composespec "github.com/gubernator-org/gubernator/internal/compose"
 	"github.com/gubernator-org/gubernator/internal/coredns"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/docker"
@@ -172,6 +174,8 @@ type composeFile struct {
 }
 
 type composeService struct {
+	composespec.Options `yaml:",inline"`
+
 	Image       string     `yaml:"image"`
 	Runtime     string     `yaml:"runtime"`
 	RuntimeExt  string     `yaml:"x-gbnt-runtime"`
@@ -188,6 +192,19 @@ type composeService struct {
 			Constraints []string `yaml:"constraints"`
 		} `yaml:"placement"`
 	} `yaml:"deploy"`
+}
+
+// parseWebCompose unmarshals a compose file into the dashboard types.
+func parseWebCompose(raw string, out *composeFile) error {
+	if err := yaml.Unmarshal([]byte(raw), out); err != nil {
+		return err
+	}
+	for name, command := range composespec.EntrypointCommands(raw) {
+		srv := out.Services[name]
+		srv.Command = commandVal(command)
+		out.Services[name] = srv
+	}
+	return nil
 }
 
 func resolveWebComposeServices(compose *composeFile, explicitHint string) (stackRuntime string, svcRuntimes map[string]string, svcConfigs map[string]*db.UnikernelConfig) {
@@ -2017,7 +2034,11 @@ func updateStackComposeHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update compose"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "saved"})
+	resp := gin.H{"status": "saved"}
+	if warnings := composespec.Warnings(composeRaw); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 type PortDetectionResult struct {
@@ -2313,7 +2334,7 @@ func deployStackHandler(c *gin.Context) {
 	composeRaw = strings.ReplaceAll(composeRaw, "{{stack.name}}", stackName)
 
 	var compose composeFile
-	if err := yaml.Unmarshal([]byte(composeRaw), &compose); err != nil {
+	if err := parseWebCompose(composeRaw, &compose); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to parse YAML: %v", err)})
 		return
 	}
@@ -2329,7 +2350,7 @@ func deployStackHandler(c *gin.Context) {
 			if autoRemap {
 				slog.Info("auto-remapping conflicting host ports in web stack deploy", "stack", stackName, "conflicts", len(conflicts))
 				composeRaw = webAutoRemapComposePorts(composeRaw, conflicts)
-				if err := yaml.Unmarshal([]byte(composeRaw), &compose); err != nil {
+				if err := parseWebCompose(composeRaw, &compose); err != nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to re-parse YAML after port remapping: %v", err)})
 					return
 				}
@@ -2452,6 +2473,7 @@ func deployStackHandler(c *gin.Context) {
 			Env:             []string(srvDef.Environment),
 			Volumes:         srvDef.Volumes,
 			Command:         string(srvDef.Command),
+			Options:         srvDef.Container(),
 		}
 		newServices = append(newServices, service)
 	}
@@ -2528,6 +2550,10 @@ func deployStackHandler(c *gin.Context) {
 		resp["remapped_conflicts"] = conflicts
 		resp["compose"] = composeRaw
 	}
+	if warnings := composespec.StackWarnings(&stack); len(warnings) > 0 {
+		composespec.LogWarnings(stackName, warnings)
+		resp["warnings"] = warnings
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -2603,7 +2629,7 @@ func saveStackHandler(c *gin.Context) {
 	composeRaw := strings.ReplaceAll(req.Compose, "{{stack.name}}", stackName)
 
 	var compose composeFile
-	if err := yaml.Unmarshal([]byte(composeRaw), &compose); err != nil {
+	if err := parseWebCompose(composeRaw, &compose); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to parse YAML: %v", err)})
 		return
 	}
@@ -2688,6 +2714,7 @@ func saveStackHandler(c *gin.Context) {
 				Env:             []string(srvDef.Environment),
 				Volumes:         srvDef.Volumes,
 				Command:         string(srvDef.Command),
+				Options:         srvDef.Container(),
 			}
 			db.DB.Create(&service)
 			// DO NOT call webScheduleService! This is save-only (draft mode).
@@ -2708,12 +2735,16 @@ func saveStackHandler(c *gin.Context) {
 	}
 	logAudit(c, actor, "LOCAL", "STACK_SAVE", "SUCCESS", fmt.Sprintf("Saved stack '%s' (id: %s)", stack.Name, stack.ID))
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"status":     "saved",
 		"stack_id":   stack.ID,
 		"stack_name": stack.Name,
 		"message":    "Stack saved successfully. Containers have not been deployed.",
-	})
+	}
+	if warnings := composespec.StackWarnings(&stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 func stackServerFilesWebHandler(c *gin.Context) {
@@ -2757,12 +2788,16 @@ func stackServerDeployWebHandler(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"status":     "deployed",
 		"stack_id":   stack.ID,
 		"stack_name": stack.Name,
 		"path":       req.Path,
-	})
+	}
+	if warnings := composespec.StackWarnings(stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 func stackServerSaveWebHandler(c *gin.Context) {
@@ -2890,7 +2925,7 @@ func redeployStackHandler(c *gin.Context) {
 			return
 		}
 		logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", res.Message)
-		c.JSON(http.StatusOK, gin.H{
+		resp := gin.H{
 			"status":          res.RolloutStatus,
 			"stack_id":        id,
 			"revision_number": res.RevisionNumber,
@@ -2899,13 +2934,17 @@ func redeployStackHandler(c *gin.Context) {
 			"preview_host":    res.PreviewHost,
 			"warning":         res.Warning,
 			"message":         res.Message,
-		})
+		}
+		if warnings := composespec.StackWarnings(&stack); len(warnings) > 0 {
+			resp["warnings"] = warnings
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 
 	// 1. Parse the (potentially updated) compose YAML
 	var compose composeFile
-	if err := yaml.Unmarshal([]byte(composeRaw), &compose); err != nil {
+	if err := parseWebCompose(composeRaw, &compose); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to parse YAML: %v", err)})
 		return
 	}
@@ -2965,6 +3004,7 @@ func redeployStackHandler(c *gin.Context) {
 				Env:             []string(srvDef.Environment),
 				Volumes:         srvDef.Volumes,
 				Command:         string(srvDef.Command),
+				Options:         srvDef.Container(),
 			}
 			db.DB.Create(&service)
 			webScheduleService(&service, "")
@@ -3007,7 +3047,12 @@ func redeployStackHandler(c *gin.Context) {
 	})
 	logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", fmt.Sprintf("Redeployed stack '%s' (%s)", stack.Name, strings.Join(summary, ", ")))
 
-	c.JSON(http.StatusOK, gin.H{"status": "redeployed", "stack_id": id, "changes": summary, "revision_number": stack.CurrentRevision})
+	resp := gin.H{"status": "redeployed", "stack_id": id, "changes": summary, "revision_number": stack.CurrentRevision}
+	if warnings := composespec.StackWarnings(&stack); len(warnings) > 0 {
+		composespec.LogWarnings(stack.Name, warnings)
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // redeploySREStack handles redeploy for the special SRE Monitor stack.
@@ -3101,6 +3146,9 @@ func serviceDefinitionChanged(existing db.Service, newDef composeService) bool {
 		return true
 	}
 	if !stringSlicesEqual(existing.Constraints, newDef.Deploy.Placement.Constraints) {
+		return true
+	}
+	if !reflect.DeepEqual(existing.Options, newDef.Container()) {
 		return true
 	}
 	return false
@@ -3751,6 +3799,7 @@ func updateServiceRecord(svc *db.Service, newDef composeService, replicas int, r
 	svc.Env = newDef.Environment
 	svc.Volumes = newDef.Volumes
 	svc.Command = string(newDef.Command)
+	svc.Options = newDef.Container()
 	svc.Constraints = constraints
 	svc.DesiredReplicas = replicas
 	db.DB.Save(svc)

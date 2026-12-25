@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
+	"github.com/gubernator-org/gubernator/internal/compose"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/storage"
@@ -193,6 +194,7 @@ func executeRolloutLocked(ctx context.Context, stack *db.Stack, req RolloutReque
 	if err != nil {
 		return nil, err
 	}
+	compose.LogWarnings(stack.Name, compose.Warnings(composeRaw))
 
 	// Determine target nodes for Git distribution
 	var targetNodes []db.Node
@@ -293,6 +295,7 @@ func executeBlueGreen(
 			svc.CpuLimit = def.CpuLimit
 			svc.MemoryLimit = def.MemoryLimit
 			svc.Healthcheck = def.Healthcheck
+			svc.Options = def.Options
 		} else {
 			svc = db.Service{
 				ID:              uuid.New().String(),
@@ -301,6 +304,7 @@ func executeBlueGreen(
 				Image:           def.Image,
 				Runtime:         db.RuntimeDocker,
 				Healthcheck:     def.Healthcheck,
+				Options:         def.Options,
 				DesiredReplicas: def.Replicas,
 				Constraints:     def.Constraints,
 				Ports:           def.Ports,
@@ -601,6 +605,7 @@ func executeRolling(
 			svc.DesiredReplicas = def.Replicas
 			svc.Constraints = def.Constraints
 			svc.Healthcheck = def.Healthcheck
+			svc.Options = def.Options
 		} else {
 			svc = db.Service{
 				ID:              uuid.New().String(),
@@ -609,6 +614,7 @@ func executeRolling(
 				Image:           def.Image,
 				Runtime:         db.RuntimeDocker,
 				Healthcheck:     def.Healthcheck,
+				Options:         def.Options,
 				DesiredReplicas: def.Replicas,
 				Constraints:     def.Constraints,
 				Ports:           def.Ports,
@@ -1248,11 +1254,14 @@ type rolloutServiceDef struct {
 	CpuLimit    string
 	MemoryLimit string
 	Healthcheck *db.HealthcheckConfig
+	Options     *db.ContainerOptions
 }
 
 func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServiceDef, error) {
 	var doc struct {
 		Services map[string]struct {
+			compose.Options `yaml:",inline"`
+
 			Image       string      `yaml:"image"`
 			Ports       []string    `yaml:"ports"`
 			Environment interface{} `yaml:"environment"`
@@ -1288,6 +1297,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 		return nil, fmt.Errorf("parse compose YAML: %w", err)
 	}
 	out := make(map[string]rolloutServiceDef, len(doc.Services))
+	entrypointCommands := compose.EntrypointCommands(composeRaw)
 	for name, s := range doc.Services {
 		replicas := s.Deploy.Replicas
 		if replicas <= 0 {
@@ -1365,6 +1375,12 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			CpuLimit:    cpuLim,
 			MemoryLimit: memLim,
 			Healthcheck: hc,
+			Options:     s.Container(),
+		}
+		if quoted, ok := entrypointCommands[name]; ok {
+			def := out[name]
+			def.Command = quoted
+			out[name] = def
 		}
 	}
 	return out, nil

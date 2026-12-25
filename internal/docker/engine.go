@@ -43,6 +43,7 @@ type ContainerConfig struct {
 	IsolateDNS        bool                  // when true, register only slot-scoped DNS aliases (prevents traffic leak during verifying/preview)
 	VolumeOverrides   map[string]string     // optional hostPath -> immutable releaseDir overrides for Git release-dir mounts
 	Healthcheck       *db.HealthcheckConfig // optional standard Docker Compose healthcheck
+	Options           *db.ContainerOptions  // optional Compose run options
 }
 
 // HealthcheckArgs translates a Compose HealthcheckConfig into docker run CLI flags.
@@ -259,12 +260,10 @@ func StartContainer(cfg ContainerConfig) (containerName, ip string, err error) {
 		args = append(args, hcArgs...)
 	}
 
+	optionFlags, commandArgs := OptionArgs(cfg.Options, cfg.Command)
+	args = append(args, optionFlags...)
 	args = append(args, cfg.Image)
-
-	// Optional command override
-	if cfg.Command != "" {
-		args = append(args, splitCommand(cfg.Command)...)
-	}
+	args = append(args, commandArgs...)
 
 	cmd := exec.Command("docker", args...)
 	cmd.Stdout = os.Stdout

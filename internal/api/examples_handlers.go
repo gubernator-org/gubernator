@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gubernator-org/gubernator/internal/compose"
 	"github.com/gubernator-org/gubernator/internal/examples"
 )
 
@@ -65,12 +66,16 @@ func StackServerDeployHandler(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"message":  "Stack deployed successfully from Master server",
 		"stack_id": stack.ID,
 		"name":     stack.Name,
 		"path":     req.Path,
-	})
+	}
+	if warnings := compose.StackWarnings(stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // StackServerSaveRequest is the payload for saving a Compose file onto the Master server.

@@ -934,6 +934,8 @@ class DeployStackResult {
   final List<PortConflictModel> conflicts;
   final String? remappedCompose;
   final String? stackId;
+  /// Compose settings the manager accepted but did not apply.
+  final List<String> warnings;
 
   DeployStackResult({
     required this.success,
@@ -942,6 +944,7 @@ class DeployStackResult {
     this.conflicts = const [],
     this.remappedCompose,
     this.stackId,
+    this.warnings = const [],
   });
 }
 
