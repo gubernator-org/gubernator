@@ -26,8 +26,8 @@ const (
 // PCIDSSControl represents an individual PCI-DSS v4.0 requirement evaluation.
 type PCIDSSControl struct {
 	ID             string       `json:"id"`
-	Requirement    string       `json:"requirement"`     // e.g. "Req 1"
-	Goal           string       `json:"goal"`            // One of the 6 PCI-DSS goals
+	Requirement    string       `json:"requirement"` // e.g. "Req 1"
+	Goal           string       `json:"goal"`        // One of the 6 PCI-DSS goals
 	Title          string       `json:"title"`
 	Description    string       `json:"description"`
 	Status         PCIDSSStatus `json:"status"`
