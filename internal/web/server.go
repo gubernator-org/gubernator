@@ -363,6 +363,7 @@ func webSelectOptimalNodeForStack(constraints []string, targetNode string) (*db.
 func webScheduleService(service *db.Service, targetNode string) {
 	for i := 0; i < service.DesiredReplicas; i++ {
 		var selectedNode *db.Node
+		var dataWait string // why a required service cannot start yet
 
 		if targetNode != "" && targetNode != "auto" {
 			var n db.Node
@@ -415,6 +416,7 @@ func webScheduleService(service *db.Service, targetNode string) {
 			}
 
 			// Constraint matching with Worker-First priority and Least-Loaded Spread
+			var eligible []db.Node
 			for _, node := range orderedNodes {
 				matchesAll := true
 				for _, constraint := range service.Constraints {
@@ -459,9 +461,16 @@ func webScheduleService(service *db.Service, targetNode string) {
 					}
 				}
 				if matchesAll {
-					selectedNode = &node
-					break
+					eligible = append(eligible, node)
 				}
+			}
+
+			if dataNode, wait := storage.Place(service, "", eligible); dataNode != nil {
+				selectedNode = dataNode
+			} else if wait != "" {
+				dataWait = wait
+			} else if len(eligible) > 0 {
+				selectedNode = &eligible[0]
 			}
 		}
 
@@ -480,12 +489,15 @@ func webScheduleService(service *db.Service, targetNode string) {
 			}
 			db.DB.Create(&task)
 		} else {
+			if dataWait == "" {
+				dataWait = "No suitable node found for placement constraints"
+			}
 			task := db.Task{
 				ID:        uuid.New().String(),
 				ServiceID: service.ID,
 				NodeID:    "none",
 				Status:    "dead",
-				Error:     "No suitable node found for placement constraints",
+				Error:     dataWait,
 			}
 			db.DB.Create(&task)
 		}
@@ -2266,6 +2278,28 @@ func webDetectPortConflicts(compose *composeFile, targetNodeID string, currentSt
 	return conflicts
 }
 
+// webAffinityServices returns the parts of each compose service that storage affinity reads.
+func webAffinityServices(compose *composeFile) []db.Service {
+	services := make([]db.Service, 0, len(compose.Services))
+	for name, def := range compose.Services {
+		constraints := append([]string{}, def.Deploy.Placement.Constraints...)
+		for k, v := range def.Labels {
+			constraints = append(constraints, fmt.Sprintf("%s=%s", k, v))
+		}
+		for k, v := range def.Deploy.Labels {
+			constraints = append(constraints, fmt.Sprintf("%s=%s", k, v))
+		}
+		services = append(services, db.Service{Name: name, Volumes: def.Volumes, Constraints: constraints, DesiredReplicas: def.Deploy.Replicas})
+	}
+	return services
+}
+
+func webNodeFitsService(node db.Node, service db.Service) bool {
+	onNode := append(append([]string{}, service.Constraints...), "node.hostname == "+node.ID)
+	_, err := webSelectOptimalNodeForStack(onNode, "auto")
+	return err == nil
+}
+
 func deployStackHandler(c *gin.Context) {
 	var req struct {
 		Name           string `json:"name"`
@@ -2366,6 +2400,18 @@ func deployStackHandler(c *gin.Context) {
 		return
 	}
 
+	// Fail before anything is torn down if a required service cannot reach its data.
+	userChoseNode := req.TargetNode != "" && req.TargetNode != "auto" && req.TargetNode != "multi-host"
+	dataNodeID := ""
+	if !userChoseNode {
+		id, err := storage.StackDataNode(stackName, webAffinityServices(&compose), webNodeFitsService)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Stack scheduling failed: %v", err)})
+			return
+		}
+		dataNodeID = id
+	}
+
 	// Keep a redeployed stack on its current node while it is still eligible.
 	var selectedNode *db.Node
 	var err error
@@ -2377,6 +2423,13 @@ func deployStackHandler(c *gin.Context) {
 			slog.Info("redeploy keeps stack on its current node", "stack", stackName, "node_id", n.ID)
 		} else {
 			slog.Info("sticky placement skipped", "stack", stackName, "node_id", existing.NodeID, "error", stickyErr)
+		}
+	}
+	if selectedNode == nil && dataNodeID != "" {
+		onData := append(append([]string{}, allStackConstraints...), "node.hostname == "+dataNodeID)
+		if n, dataErr := webSelectOptimalNodeForStack(onData, "auto"); dataErr == nil {
+			selectedNode = n
+			slog.Info("stack placed on the node holding its data", "stack", stackName, "node_id", n.ID)
 		}
 	}
 	if selectedNode == nil {
@@ -2507,7 +2560,11 @@ func deployStackHandler(c *gin.Context) {
 	}
 
 	for i := range newServices {
-		webScheduleService(&newServices[i], selectedNode.ID)
+		target := selectedNode.ID
+		if !userChoseNode {
+			target = storage.PlacementTarget(&newServices[i], "", target)
+		}
+		webScheduleService(&newServices[i], target)
 	}
 
 	for _, task := range lateTasks {
@@ -2891,14 +2948,14 @@ func redeployStackHandler(c *gin.Context) {
 		}
 		logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", res.Message)
 		c.JSON(http.StatusOK, gin.H{
-			"status":           res.RolloutStatus,
-			"stack_id":         id,
-			"revision_number":  res.RevisionNumber,
-			"strategy":         res.Strategy,
-			"active_slot":      res.ActiveSlot,
-			"preview_host":     res.PreviewHost,
-			"warning":          res.Warning,
-			"message":          res.Message,
+			"status":          res.RolloutStatus,
+			"stack_id":        id,
+			"revision_number": res.RevisionNumber,
+			"strategy":        res.Strategy,
+			"active_slot":     res.ActiveSlot,
+			"preview_host":    res.PreviewHost,
+			"warning":         res.Warning,
+			"message":         res.Message,
 		})
 		return
 	}

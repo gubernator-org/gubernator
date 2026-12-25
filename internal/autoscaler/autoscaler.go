@@ -15,6 +15,7 @@ import (
 
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/docker"
+	"github.com/gubernator-org/gubernator/internal/storage"
 )
 
 // Label constants for declarative Compose autoscaling
@@ -459,6 +460,11 @@ func ExecuteScaleUp(svc *db.Service, runningTasks []db.Task, policy *AutoscalePo
 
 	if targetNodeID == "" {
 		return fmt.Errorf("no suitable node found for scale up (metric: %s, scope: %s)", policy.Metric, policy.Scope)
+	}
+
+	// A replica started elsewhere while a required one waits would come up with empty volumes.
+	if storage.AwaitsData(svc, "") {
+		return fmt.Errorf("service %s is waiting for the node that holds its data", svc.Name)
 	}
 
 	// Update DesiredReplicas in database
