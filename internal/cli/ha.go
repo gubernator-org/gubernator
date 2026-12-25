@@ -116,20 +116,26 @@ var haPromoteCmd = &cobra.Command{
 	Use:   "promote <NODE_ID>",
 	Short: "Promote a node to Manager and register as Raft voter",
 	Args:  cobra.ExactArgs(1),
-	Run:   func(cmd *cobra.Command, args []string) { doHASimplePost("/v1/ha/promote/"+args[0], nil, "Promoted "+args[0]) },
+	Run: func(cmd *cobra.Command, args []string) {
+		doHASimplePost("/v1/ha/promote/"+args[0], nil, "Promoted "+args[0])
+	},
 }
 
 var haDemoteCmd = &cobra.Command{
 	Use:   "demote <NODE_ID>",
 	Short: "Demote a Manager node to Worker and remove from Raft quorum",
 	Args:  cobra.ExactArgs(1),
-	Run:   func(cmd *cobra.Command, args []string) { doHASimplePost("/v1/ha/demote/"+args[0], nil, "Demoted "+args[0]) },
+	Run: func(cmd *cobra.Command, args []string) {
+		doHASimplePost("/v1/ha/demote/"+args[0], nil, "Demoted "+args[0])
+	},
 }
 
 var haFailoverCmd = &cobra.Command{
 	Use:   "failover",
 	Short: "Trigger controlled Raft leadership transfer",
-	Run:   func(cmd *cobra.Command, args []string) { doHASimplePost("/v1/ha/failover", nil, "Leadership transfer triggered.") },
+	Run: func(cmd *cobra.Command, args []string) {
+		doHASimplePost("/v1/ha/failover", nil, "Leadership transfer triggered.")
+	},
 }
 
 var haSnapshotCmd = &cobra.Command{
@@ -141,7 +147,9 @@ var haSnapshotCmd = &cobra.Command{
 var haRecoverSingleCmd = &cobra.Command{
 	Use:   "recover-single",
 	Short: "Emergency single-node Raft quorum recovery",
-	Run:   func(cmd *cobra.Command, args []string) { doHASimplePost("/v1/ha/recover-single", nil, "Single-node quorum recovered.") },
+	Run: func(cmd *cobra.Command, args []string) {
+		doHASimplePost("/v1/ha/recover-single", nil, "Single-node quorum recovered.")
+	},
 }
 
 func doHASimplePost(path string, body []byte, successMsg string) {

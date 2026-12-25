@@ -110,32 +110,32 @@ func ClearTaskVolumeOverrides(taskID string) {
 
 // RolloutRequest configures a rollout/rollback/rollforward execution.
 type RolloutRequest struct {
-	StackIDOrName  string
-	ComposeRaw     string
-	Strategy       string // optional override: "blue-green", "rolling", "recreate"
-	TriggerSource  string
-	Actor          string
-	ChangeNote     string
+	StackIDOrName   string
+	ComposeRaw      string
+	Strategy        string // optional override: "blue-green", "rolling", "recreate"
+	TriggerSource   string
+	Actor           string
+	ChangeNote      string
 	ParentRevision  int
 	RestoreRevision int // When > 0 (rollback/rollforward), activates this existing revision number instead of appending a new one
 	PinDigests      bool
-	PinnedGitSHAs  map[string]string
-	ImageDigests   map[string]string
-	TargetNode     string
+	PinnedGitSHAs   map[string]string
+	ImageDigests    map[string]string
+	TargetNode      string
 }
 
 // RolloutResult summarizes the outcome of a rollout or rollback/rollforward.
 type RolloutResult struct {
-	StackID        string       `json:"stack_id"`
-	StackName      string       `json:"stack_name"`
-	RevisionNumber int          `json:"revision_number"`
-	Strategy       string       `json:"strategy"`
-	ActiveSlot     string       `json:"active_slot,omitempty"`
-	RolloutStatus  string       `json:"rollout_status"`
-	PreviewHost    string       `json:"preview_host,omitempty"`
-	InstantSwitch  bool         `json:"instant_switch,omitempty"`
-	Warning        string       `json:"warning,omitempty"`
-	Message        string       `json:"message"`
+	StackID        string `json:"stack_id"`
+	StackName      string `json:"stack_name"`
+	RevisionNumber int    `json:"revision_number"`
+	Strategy       string `json:"strategy"`
+	ActiveSlot     string `json:"active_slot,omitempty"`
+	RolloutStatus  string `json:"rollout_status"`
+	PreviewHost    string `json:"preview_host,omitempty"`
+	InstantSwitch  bool   `json:"instant_switch,omitempty"`
+	Warning        string `json:"warning,omitempty"`
+	Message        string `json:"message"`
 }
 
 func nextSlot(current string) string {
@@ -279,37 +279,13 @@ func executeBlueGreen(
 	var updatedServices []db.Service
 
 	for name, def := range svcDefs {
-		var svc db.Service
-		if existing, ok := oldSvcByName[name]; ok {
-			svc = existing
-			// Apply updated fields in-memory for scheduling; persist on switch (rollback restores if probe fails)
-			svc.Image = def.Image
-			svc.Ports = def.Ports
-			svc.Env = def.Env
-			svc.Volumes = def.Volumes
-			svc.Command = def.Command
-			svc.DesiredReplicas = def.Replicas
-			svc.Constraints = def.Constraints
-			svc.CpuLimit = def.CpuLimit
-			svc.MemoryLimit = def.MemoryLimit
-			svc.Healthcheck = def.Healthcheck
-		} else {
-			svc = db.Service{
-				ID:              uuid.New().String(),
-				StackID:         stack.ID,
-				Name:            name,
-				Image:           def.Image,
-				Runtime:         db.RuntimeDocker,
-				Healthcheck:     def.Healthcheck,
-				DesiredReplicas: def.Replicas,
-				Constraints:     def.Constraints,
-				Ports:           def.Ports,
-				Env:             def.Env,
-				Volumes:         def.Volumes,
-				Command:         def.Command,
-				CpuLimit:        def.CpuLimit,
-				MemoryLimit:     def.MemoryLimit,
-			}
+		svc, exists := oldSvcByName[name]
+		if !exists {
+			svc = db.Service{ID: uuid.New().String(), StackID: stack.ID, Name: name, Runtime: db.RuntimeDocker}
+		}
+		// For existing rows this is in-memory only: it is persisted on switch, after the health gate
+		applyServiceDef(&svc, def)
+		if !exists {
 			db.DB.Create(&svc)
 		}
 		updatedServices = append(updatedServices, svc)
@@ -330,6 +306,7 @@ func executeBlueGreen(
 			t := ScheduleTaskFn(&svc, targetNode, targetSlot, revNum, db.TrafficVerifying, volOverrides)
 			if t == nil || t.NodeID == "none" {
 				cleanupFailedTasks(newTasks)
+				removeNewServices(updatedServices, oldSvcByName)
 				_, _ = RecordRevision(stack, composeRaw, imageDigests, gitSnapshots, RevisionOptions{
 					Strategy:       StrategyBlueGreen,
 					Slot:           targetSlot,
@@ -357,6 +334,7 @@ func executeBlueGreen(
 		if err := ProbeHealthFn(ctx, t, svc, policy); err != nil {
 			slog.Warn("rollout: readiness gate failed, aborting incoming slot", "stack", stack.Name, "slot", targetSlot, "service", svc.Name, "err", err)
 			cleanupFailedTasks(newTasks)
+			removeNewServices(updatedServices, oldSvcByName)
 			_, _ = RecordRevision(stack, composeRaw, imageDigests, gitSnapshots, RevisionOptions{
 				Strategy:       StrategyBlueGreen,
 				Slot:           targetSlot,
@@ -436,6 +414,7 @@ func finalizeBlueGreenSwitch(
 		Where("services.stack_id = ? AND (tasks.traffic_state = '' OR tasks.traffic_state = ?)", stack.ID, db.TrafficServing).
 		Find(&oldServingTasks)
 
+	var orphaned []db.Task
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
 		// Persist updated service definitions now that the new slot passed healthchecks
 		for i := range updatedServices {
@@ -444,11 +423,9 @@ func finalizeBlueGreenSwitch(
 			}
 		}
 		// Remove services deleted from Compose
-		for name, oldSvc := range oldSvcByName {
-			if _, exists := svcDefs[name]; !exists {
-				tx.Where("service_id = ?", oldSvc.ID).Delete(&db.Task{})
-				tx.Delete(&oldSvc)
-			}
+		var rerr error
+		if orphaned, rerr = removeServicesNotIn(tx, stack.ID, svcDefs); rerr != nil {
+			return rerr
 		}
 		// Promote new tasks to serving
 		for _, t := range newTasks {
@@ -474,6 +451,7 @@ func finalizeBlueGreenSwitch(
 		}).Error
 	})
 	if err != nil {
+		removeNewServices(updatedServices, oldSvcByName)
 		setRolloutState(stack.ID, "failed", "DB switch failed: "+err.Error(), "")
 		return nil, err
 	}
@@ -531,20 +509,13 @@ func finalizeBlueGreenSwitch(
 	if policy.DrainGrace > 0 {
 		time.Sleep(policy.DrainGrace)
 	}
+	var replaced []db.Task
 	for _, ot := range oldServingTasks {
-		if newTaskIDs[ot.ID] {
-			continue
-		}
-		if policy.KeepStandby {
-			_ = db.DB.Model(&db.Task{}).Where("id = ?", ot.ID).Update("traffic_state", db.TrafficStandby).Error
-		} else {
-			if StopTaskFn != nil {
-				_ = StopTaskFn(ot)
-			}
-			ClearTaskVolumeOverrides(ot.ID)
-			db.DB.Delete(&ot)
+		if !newTaskIDs[ot.ID] {
+			replaced = append(replaced, ot)
 		}
 	}
+	retireTasks(replaced, orphaned, policy.KeepStandby)
 
 	msg := fmt.Sprintf("Blue-Green rollout complete: rev %d live on slot %s", stack.CurrentRevision, targetSlot)
 	if policy.KeepStandby && len(oldServingTasks) > 0 {
@@ -588,34 +559,15 @@ func executeRolling(
 	var updatedServices []db.Service
 
 	for name, def := range svcDefs {
-		var svc db.Service
 		var oldTasks []db.Task
-		if existing, ok := oldSvcByName[name]; ok {
-			svc = existing
-			db.DB.Where("service_id = ? AND (traffic_state = '' OR traffic_state = ?)", existing.ID, db.TrafficServing).Find(&oldTasks)
-			svc.Image = def.Image
-			svc.Ports = def.Ports
-			svc.Env = def.Env
-			svc.Volumes = def.Volumes
-			svc.Command = def.Command
-			svc.DesiredReplicas = def.Replicas
-			svc.Constraints = def.Constraints
-			svc.Healthcheck = def.Healthcheck
+		svc, exists := oldSvcByName[name]
+		if exists {
+			db.DB.Where("service_id = ? AND (traffic_state = '' OR traffic_state = ?)", svc.ID, db.TrafficServing).Find(&oldTasks)
 		} else {
-			svc = db.Service{
-				ID:              uuid.New().String(),
-				StackID:         stack.ID,
-				Name:            name,
-				Image:           def.Image,
-				Runtime:         db.RuntimeDocker,
-				Healthcheck:     def.Healthcheck,
-				DesiredReplicas: def.Replicas,
-				Constraints:     def.Constraints,
-				Ports:           def.Ports,
-				Env:             def.Env,
-				Volumes:         def.Volumes,
-				Command:         def.Command,
-			}
+			svc = db.Service{ID: uuid.New().String(), StackID: stack.ID, Name: name, Runtime: db.RuntimeDocker}
+		}
+		applyServiceDef(&svc, def)
+		if !exists {
 			db.DB.Create(&svc)
 		}
 		updatedServices = append(updatedServices, svc)
@@ -651,6 +603,7 @@ func executeRolling(
 					}
 					cleanupFailedTasks(allCreated)
 					restoreTasksToServing(allReplaced)
+					removeNewServices(updatedServices, oldSvcByName)
 					reloadNetworkSync()
 					setRolloutState(stack.ID, "failed", "Rolling rollout rolled back after scheduling failure", "")
 					return nil, fmt.Errorf("rolling rollout failed and rolled back for %s", name)
@@ -671,6 +624,7 @@ func executeRolling(
 					}
 					cleanupFailedTasks(allCreated)
 					restoreTasksToServing(allReplaced)
+					removeNewServices(updatedServices, oldSvcByName)
 					reloadNetworkSync()
 					_, _ = RecordRevision(stack, composeRaw, imageDigests, gitSnapshots, RevisionOptions{
 						Strategy:       StrategyRolling,
@@ -743,6 +697,21 @@ func executeRolling(
 
 	for i := range updatedServices {
 		db.DB.Save(&updatedServices[i])
+	}
+	var orphaned []db.Task
+	if err := db.DB.Transaction(func(tx *gorm.DB) (err error) {
+		orphaned, err = removeServicesNotIn(tx, stack.ID, svcDefs)
+		return err
+	}); err != nil {
+		setRolloutState(stack.ID, "failed", "Removing deleted services failed: "+err.Error(), "")
+		return nil, fmt.Errorf("remove deleted services of stack %q: %w", stack.Name, err)
+	}
+	if len(orphaned) > 0 {
+		reloadNetworkSync()
+		if policy.DrainGrace > 0 {
+			time.Sleep(policy.DrainGrace)
+		}
+		cleanupFailedTasks(orphaned)
 	}
 	db.DB.Model(&db.Stack{}).Where("id = ?", stack.ID).Updates(map[string]interface{}{
 		"raw_compose_file": composeRaw,
@@ -825,12 +794,21 @@ func PromoteRollout(stackIDOrName, actor string) (*RolloutResult, error) {
 		Find(&oldServing)
 
 	// Switch atomically
-	_ = db.DB.Transaction(func(tx *gorm.DB) error {
+	var orphaned []db.Task
+	err = db.DB.Transaction(func(tx *gorm.DB) error {
 		for _, t := range previewTasks {
-			_ = tx.Model(&db.Task{}).Where("id = ?", t.ID).Update("traffic_state", db.TrafficServing).Error
+			if err := tx.Model(&db.Task{}).Where("id = ?", t.ID).Update("traffic_state", db.TrafficServing).Error; err != nil {
+				return err
+			}
 		}
 		for _, ot := range oldServing {
-			_ = tx.Model(&db.Task{}).Where("id = ?", ot.ID).Update("traffic_state", db.TrafficDraining).Error
+			if err := tx.Model(&db.Task{}).Where("id = ?", ot.ID).Update("traffic_state", db.TrafficDraining).Error; err != nil {
+				return err
+			}
+		}
+		var serr error
+		if orphaned, serr = syncServiceDefinitions(tx, stack.ID, previewRev.ComposeRaw); serr != nil {
+			return serr
 		}
 		if policy.KeepStandby {
 			_ = tx.Model(&db.StackRevision{}).Where("stack_name = ? AND status = ?", stack.Name, "standby").Update("status", "superseded").Error
@@ -847,22 +825,15 @@ func PromoteRollout(stackIDOrName, actor string) (*RolloutResult, error) {
 			"rollout_status":   "draining",
 		}).Error
 	})
+	if err != nil {
+		return nil, fmt.Errorf("promote revision %d of stack %q: %w", targetRevNum, stack.Name, err)
+	}
 
 	reloadNetworkSync()
 	if policy.DrainGrace > 0 {
 		time.Sleep(policy.DrainGrace)
 	}
-	for _, ot := range oldServing {
-		if policy.KeepStandby {
-			_ = db.DB.Model(&db.Task{}).Where("id = ?", ot.ID).Update("traffic_state", db.TrafficStandby).Error
-		} else {
-			if StopTaskFn != nil {
-				_ = StopTaskFn(ot)
-			}
-			ClearTaskVolumeOverrides(ot.ID)
-			db.DB.Delete(&ot)
-		}
-	}
+	retireTasks(oldServing, orphaned, policy.KeepStandby)
 
 	msg := fmt.Sprintf("Promoted revision %d (slot %s) to production", targetRevNum, targetSlot)
 	setRolloutState(stack.ID, "idle", msg, "")
@@ -888,6 +859,11 @@ func AbortRollout(stackIDOrName string) error {
 		Where("services.stack_id = ? AND tasks.traffic_state IN ?", stack.ID, []string{db.TrafficPreview, db.TrafficVerifying}).
 		Find(&previewTasks)
 	cleanupFailedTasks(previewTasks)
+	if stack.RolloutStatus != "idle" {
+		if err := removeNeverDeployedServices(stack); err != nil {
+			return fmt.Errorf("remove services of aborted rollout for stack %q: %w", stack.Name, err)
+		}
+	}
 	_ = db.DB.Model(&db.StackRevision{}).Where("stack_name = ? AND status = ?", stack.Name, "preview").Update("status", "failed").Error
 	setRolloutState(stack.ID, "idle", "Rollout aborted; production slot remains active.", "")
 	reloadNetworkSync()
@@ -929,14 +905,9 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 	}
 
 	if toRev <= 0 {
-		if direction == "rollforward" {
-			toRev = stack.CurrentRevision + 1
-		} else {
-			toRev = stack.CurrentRevision - 1
+		if toRev, err = adjacentRevision(stack, direction); err != nil {
+			return nil, err
 		}
-	}
-	if toRev <= 0 {
-		return nil, fmt.Errorf("no previous revision available to rollback for stack %q", stack.Name)
 	}
 
 	targetRev, err := GetRevision(stack.Name, toRev)
@@ -950,7 +921,7 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 		Where("services.stack_id = ? AND tasks.traffic_state = ? AND tasks.revision = ? AND tasks.status = ?", stack.ID, db.TrafficStandby, toRev, "running").
 		Find(&standbyTasks)
 
-	if len(standbyTasks) > 0 {
+	if len(standbyTasks) > 0 && standbyCovers(stack.ID, targetRev.ComposeRaw, standbyTasks) {
 		policy := ParseComposeDeployPolicy(targetRev.ComposeRaw, strategyOverride, stack.NodeID == "multi-host")
 		var currentServing []db.Task
 		db.DB.Joins("JOIN services ON services.id = tasks.service_id").
@@ -962,16 +933,25 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 		if policy.KeepStandby {
 			oldStatus = "standby"
 		}
-		_ = db.DB.Transaction(func(tx *gorm.DB) error {
+		var orphaned []db.Task
+		err = db.DB.Transaction(func(tx *gorm.DB) error {
 			for _, st := range standbyTasks {
-				_ = tx.Model(&db.Task{}).Where("id = ?", st.ID).Update("traffic_state", db.TrafficServing).Error
+				if err := tx.Model(&db.Task{}).Where("id = ?", st.ID).Update("traffic_state", db.TrafficServing).Error; err != nil {
+					return err
+				}
 			}
 			for _, ct := range currentServing {
 				nextState := db.TrafficDraining
 				if policy.KeepStandby {
 					nextState = db.TrafficStandby
 				}
-				_ = tx.Model(&db.Task{}).Where("id = ?", ct.ID).Update("traffic_state", nextState).Error
+				if err := tx.Model(&db.Task{}).Where("id = ?", ct.ID).Update("traffic_state", nextState).Error; err != nil {
+					return err
+				}
+			}
+			var serr error
+			if orphaned, serr = syncServiceDefinitions(tx, stack.ID, targetRev.ComposeRaw); serr != nil {
+				return serr
 			}
 			_ = tx.Model(&db.StackRevision{}).Where("stack_name = ? AND status = ?", stack.Name, "standby").Update("status", "superseded").Error
 			_ = tx.Model(&db.StackRevision{}).Where("stack_name = ? AND status = ?", stack.Name, "active").Update("status", oldStatus).Error
@@ -985,18 +965,15 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 				"preview_host":     "",
 			}).Error
 		})
+		if err != nil {
+			return nil, fmt.Errorf("%s to revision %d of stack %q: %w", direction, toRev, stack.Name, err)
+		}
 		reloadNetworkSync()
-		if !policy.KeepStandby && len(currentServing) > 0 {
+		if (!policy.KeepStandby && len(currentServing) > 0) || len(orphaned) > 0 {
 			if policy.DrainGrace > 0 {
 				time.Sleep(policy.DrainGrace)
 			}
-			for _, ct := range currentServing {
-				if StopTaskFn != nil {
-					_ = StopTaskFn(ct)
-				}
-				ClearTaskVolumeOverrides(ct.ID)
-				db.DB.Delete(&ct)
-			}
+			retireTasks(currentServing, orphaned, policy.KeepStandby)
 		}
 		return &RolloutResult{
 			StackID:        stack.ID,
@@ -1081,6 +1058,27 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 		return nil, err
 	}
 	return res, nil
+}
+
+// adjacentRevision picks the default target of a rollback or rollforward, skipping
+// revisions that never served traffic.
+func adjacentRevision(stack *db.Stack, direction string) (int, error) {
+	cond, order := "revision_number < ?", "revision_number desc"
+	if direction == "rollforward" {
+		cond, order = "revision_number > ?", "revision_number asc"
+	}
+	var rev db.StackRevision
+	if err := db.DB.Where("stack_name = ? AND status NOT IN ?", stack.Name, []string{"failed", "preview"}).
+		Where(cond, stack.CurrentRevision).Order(order).Limit(1).Find(&rev).Error; err != nil {
+		return 0, fmt.Errorf("find %s revision for stack %q: %w", direction, stack.Name, err)
+	}
+	if rev.RevisionNumber > 0 {
+		return rev.RevisionNumber, nil
+	}
+	if direction == "rollforward" {
+		return 0, fmt.Errorf("revision %d for stack %q not found", stack.CurrentRevision+1, stack.Name)
+	}
+	return 0, fmt.Errorf("no previous revision available to rollback for stack %q", stack.Name)
 }
 
 // ApplyStackUpdate checks for available repository/image updates and applies them with zero downtime via Caddy
@@ -1208,6 +1206,158 @@ func pullImageAcrossNodes(image string, nodes []db.Node) {
 	if len(nodes) == 0 {
 		_ = exec.Command("docker", "pull", image).Run()
 	}
+}
+
+// applyServiceDef copies a compose definition onto a service row.
+func applyServiceDef(svc *db.Service, def rolloutServiceDef) {
+	svc.Image = def.Image
+	svc.Ports = def.Ports
+	svc.Env = def.Env
+	svc.Volumes = def.Volumes
+	svc.Command = def.Command
+	svc.DesiredReplicas = def.Replicas
+	svc.Constraints = def.Constraints
+	svc.CpuLimit = def.CpuLimit
+	svc.MemoryLimit = def.MemoryLimit
+	svc.Healthcheck = def.Healthcheck
+}
+
+// syncServiceDefinitions makes the stack's service rows describe composeRaw, which the
+// watchdog relies on. It returns the tasks of removed services (see removeServicesNotIn).
+func syncServiceDefinitions(tx *gorm.DB, stackID, composeRaw string) ([]db.Task, error) {
+	defs, err := parseComposeServicesForRollout(composeRaw)
+	if err != nil {
+		return nil, err
+	}
+	var services []db.Service
+	if err := tx.Where("stack_id = ?", stackID).Find(&services).Error; err != nil {
+		return nil, err
+	}
+	for i := range services {
+		def, ok := defs[services[i].Name]
+		if !ok {
+			continue
+		}
+		applyServiceDef(&services[i], def)
+		if err := tx.Save(&services[i]).Error; err != nil {
+			return nil, err
+		}
+	}
+	return removeServicesNotIn(tx, stackID, defs)
+}
+
+// removeServicesNotIn deletes the stack's services absent from defs, with their task rows.
+// The caller must stop the returned tasks' containers, never keep them in standby: without
+// a service row no stack query (rollback, prune) could find them again.
+func removeServicesNotIn(tx *gorm.DB, stackID string, defs map[string]rolloutServiceDef) ([]db.Task, error) {
+	var services []db.Service
+	if err := tx.Where("stack_id = ?", stackID).Find(&services).Error; err != nil {
+		return nil, err
+	}
+	var removed []db.Task
+	for _, svc := range services {
+		if _, ok := defs[svc.Name]; ok {
+			continue
+		}
+		var tasks []db.Task
+		if err := tx.Where("service_id = ?", svc.ID).Find(&tasks).Error; err != nil {
+			return nil, err
+		}
+		if err := tx.Where("service_id = ?", svc.ID).Delete(&db.Task{}).Error; err != nil {
+			return nil, err
+		}
+		if err := tx.Delete(&svc).Error; err != nil {
+			return nil, err
+		}
+		removed = append(removed, tasks...)
+	}
+	return removed, nil
+}
+
+// removeNewServices drops the rows a failed rollout created, so the watchdog never
+// schedules a service that did not pass the health gate.
+func removeNewServices(services []db.Service, previous map[string]db.Service) {
+	for _, svc := range services {
+		if _, ok := previous[svc.Name]; ok {
+			continue
+		}
+		var tasks []db.Task
+		db.DB.Where("service_id = ?", svc.ID).Find(&tasks)
+		cleanupFailedTasks(tasks)
+		db.DB.Delete(&svc)
+	}
+}
+
+// removeNeverDeployedServices drops the services an aborted rollout introduced, so the
+// watchdog does not deploy them. What is in production is read from the active revision:
+// RawComposeFile can hold a saved draft. A service that still has tasks is never removed,
+// and neither is anything when the reference compose cannot be read.
+func removeNeverDeployedServices(stack *db.Stack) error {
+	deployed := stack.RawComposeFile
+	if rev, err := GetRevision(stack.ID, stack.CurrentRevision); err == nil {
+		deployed = rev.ComposeRaw
+	}
+	defs, err := parseComposeServicesForRollout(deployed)
+	if err != nil || len(defs) == 0 {
+		return nil
+	}
+	var services []db.Service
+	if err := db.DB.Where("stack_id = ? AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.service_id = services.id)", stack.ID).
+		Find(&services).Error; err != nil {
+		return err
+	}
+	for i := range services {
+		if _, ok := defs[services[i].Name]; ok {
+			continue
+		}
+		if err := db.DB.Delete(&services[i]).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// retireTasks keeps replaced tasks warm when keepStandby is set and stops them otherwise.
+// Orphaned tasks, whose service is gone, are always stopped.
+func retireTasks(replaced, orphaned []db.Task, keepStandby bool) {
+	gone := make(map[string]bool, len(orphaned))
+	for _, t := range orphaned {
+		gone[t.ID] = true
+	}
+	for _, t := range replaced {
+		if gone[t.ID] {
+			continue
+		}
+		if keepStandby {
+			_ = db.DB.Model(&db.Task{}).Where("id = ?", t.ID).Update("traffic_state", db.TrafficStandby).Error
+		} else {
+			cleanupFailedTasks([]db.Task{t})
+		}
+	}
+	cleanupFailedTasks(orphaned)
+}
+
+// standbyCovers reports whether the warm tasks hold every replica of every service in composeRaw.
+func standbyCovers(stackID, composeRaw string, standby []db.Task) bool {
+	defs, err := parseComposeServicesForRollout(composeRaw)
+	if err != nil {
+		return false
+	}
+	var services []db.Service
+	if err := db.DB.Where("stack_id = ?", stackID).Find(&services).Error; err != nil {
+		return false
+	}
+	warm := make(map[string]int, len(services))
+	for _, t := range standby {
+		warm[t.ServiceID]++
+	}
+	covered := 0
+	for _, svc := range services {
+		if def, ok := defs[svc.Name]; ok && warm[svc.ID] >= def.Replicas {
+			covered++
+		}
+	}
+	return covered == len(defs)
 }
 
 func cleanupFailedTasks(tasks []db.Task) {
