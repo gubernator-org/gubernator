@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -73,7 +74,7 @@ func ServiceRmHandler(c *gin.Context) {
 }
 
 type ScaleRequest struct {
-	Replicas int `json:"replicas" binding:"required"`
+	Replicas int `json:"replicas" minimum:"1"`
 }
 
 // ServiceScaleHandler Scale Service.
@@ -85,12 +86,20 @@ type ScaleRequest struct {
 // @Param id path string true "Service ID"
 // @Param request body ScaleRequest true "Replicas Update"
 // @Success 200 {object} map[string]string
+// @Failure 400 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Failure 500 {object} map[string]string
 // @Router /v1/service/{id}/scale [post]
 func ServiceScaleHandler(c *gin.Context) {
 	id := c.Param("id")
 	var req ScaleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	// The watchdog and autoscaler read a count <= 0 as 1, so zero cannot be honoured.
+	if req.Replicas < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "replicas must be at least 1; to stop the workload, stop its stack (gbnt stack stop)"})
 		return
 	}
 
@@ -100,12 +109,12 @@ func ServiceScaleHandler(c *gin.Context) {
 		return
 	}
 
-	// Update the service model
-	db.DB.Model(&svc).Update("desired_replicas", req.Replicas)
-
-	// Note: Fully scaling up/down involves modifying task objects. For MVP, we just update the target replicas.
-	// The scheduler or a reconciler loop should ideally pick this up to spin up/down containers.
-	// For now, we update the DB state.
+	// Only the target is stored; the watchdog converges the tasks on its next pass.
+	if err := db.DB.Model(&svc).Update("desired_replicas", req.Replicas).Error; err != nil {
+		slog.Error("failed to scale service", "service", svc.Name, "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update service replicas"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Service scaled to " + strconv.Itoa(req.Replicas)})
 }
