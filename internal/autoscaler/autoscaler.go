@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -225,11 +227,43 @@ func EvaluateAndAutoscale() (scaledCount int) {
 			continue
 		}
 
-		// Calculate current utilization metric
-		currentVal := ResolveCurrentMetric(&svc, runningTasks, policy.Metric)
 		desired := svc.DesiredReplicas
 		if desired <= 0 {
 			desired = 1
+		}
+
+		// The replica floor does not depend on any metric
+		if desired < policy.Min {
+			slog.Info("autoscaler: raising to minimum replicas",
+				"service", svc.Name,
+				"from", desired,
+				"to", policy.Min,
+				"scope", policy.Scope,
+			)
+
+			if err := ExecuteScaleUp(&svc, runningTasks, policy, policy.Min); err == nil {
+				scaledCount++
+				RecordScaleEvent(ScaleEventInfo{
+					ServiceID:   svc.ID,
+					ServiceName: svc.Name,
+					Metric:      policy.Metric,
+					TargetVal:   policy.Target,
+					OldReplicas: desired,
+					NewReplicas: policy.Min,
+					Scope:       policy.Scope,
+					Reason:      fmt.Sprintf("replicas %d below minimum %d", desired, policy.Min),
+					Timestamp:   time.Now(),
+				})
+			}
+			continue
+		}
+
+		// Calculate current utilization metric
+		currentVal, ok := ResolveCurrentMetric(&svc, runningTasks, policy.Metric)
+		if !ok {
+			// Unknown load is not idle load. Debug level: this repeats on every watchdog tick
+			slog.Debug("autoscaler: no metric sample, skipping", "service", svc.Name, "metric", policy.Metric)
+			continue
 		}
 
 		// Scaling decision
@@ -295,16 +329,17 @@ func EvaluateAndAutoscale() (scaledCount int) {
 }
 
 // ResolveCurrentMetric resolves the average utilization percentage for the given metric (CPU or GPU).
-func ResolveCurrentMetric(svc *db.Service, runningTasks []db.Task, metric string) float64 {
+// The boolean is false when no sample is available, which is different from a sample of 0%.
+func ResolveCurrentMetric(svc *db.Service, runningTasks []db.Task, metric string) (float64, bool) {
 	if metric == "gpu" {
 		return resolveGPUMetric(svc, runningTasks)
 	}
 	return resolveCPUMetric(runningTasks)
 }
 
-func resolveCPUMetric(runningTasks []db.Task) float64 {
+func resolveCPUMetric(runningTasks []db.Task) (float64, bool) {
 	if len(runningTasks) == 0 {
-		return 0.0
+		return 0.0, false
 	}
 	var totalCPU float64
 	var counted int
@@ -315,19 +350,25 @@ func resolveCPUMetric(runningTasks []db.Task) float64 {
 		}
 	}
 	if counted > 0 {
-		return totalCPU / float64(counted)
+		return totalCPU / float64(counted), true
 	}
 
-	// Direct query from Prometheus as fallback
-	query := `avg(rate(container_cpu_usage_seconds_total{container!=""}[1m])) * 100`
-	if val := queryPrometheusScalar(query); val > 0 {
-		return val
+	// Direct query from Prometheus as fallback, limited to this service's containers
+	names := make([]string, 0, len(runningTasks))
+	for _, t := range runningTasks {
+		name := t.ContainerName
+		if name == "" {
+			name = "gbnt-" + t.ID
+		}
+		names = append(names, regexp.QuoteMeta(name))
 	}
-
-	return 0.0
+	// strconv.Quote escapes the regex backslashes for the PromQL string literal
+	query := fmt.Sprintf(`avg(sum by (name) (rate(container_cpu_usage_seconds_total{name=~%s}[1m]))) * 100`,
+		strconv.Quote(strings.Join(names, "|")))
+	return queryPrometheusScalar(query)
 }
 
-func resolveGPUMetric(svc *db.Service, runningTasks []db.Task) float64 {
+func resolveGPUMetric(svc *db.Service, runningTasks []db.Task) (float64, bool) {
 	// 1. Query Prometheus for container or node GPU metrics (cAdvisor / DCGM)
 	queries := []string{
 		fmt.Sprintf(`avg(container_gpu_utilization{container=~".*%s.*"})`, svc.Name),
@@ -336,8 +377,8 @@ func resolveGPUMetric(svc *db.Service, runningTasks []db.Task) float64 {
 	}
 
 	for _, q := range queries {
-		if val := queryPrometheusScalar(q); val > 0 {
-			return val
+		if val, ok := queryPrometheusScalar(q); ok {
+			return val, true
 		}
 	}
 
@@ -358,14 +399,15 @@ func resolveGPUMetric(svc *db.Service, runningTasks []db.Task) float64 {
 	}
 
 	if onGPUNode {
-		cpuVal := resolveCPUMetric(runningTasks)
-		return cpuVal * 1.1
+		cpuVal, ok := resolveCPUMetric(runningTasks)
+		return cpuVal * 1.1, ok
 	}
 
-	return 0.0
+	return 0.0, false
 }
 
-func queryPrometheusScalar(query string) float64 {
+// queryPrometheusScalar is a variable so tests can stub Prometheus.
+var queryPrometheusScalar = func(query string) (float64, bool) {
 	client := http.Client{Timeout: 800 * time.Millisecond}
 	endpoints := []string{
 		"http://localhost:9090/api/v1/query?query=" + url.QueryEscape(query),
@@ -398,16 +440,16 @@ func queryPrometheusScalar(query string) float64 {
 			if len(valSlice) >= 2 {
 				switch v := valSlice[1].(type) {
 				case string:
-					if parsed, err := strconv.ParseFloat(v, 64); err == nil {
-						return parsed
+					if parsed, err := strconv.ParseFloat(v, 64); err == nil && !math.IsNaN(parsed) {
+						return parsed, true
 					}
 				case float64:
-					return v
+					return v, true
 				}
 			}
 		}
 	}
-	return 0.0
+	return 0.0, false
 }
 
 // ExecuteScaleUp schedules a new replica honoring scope and hardware affinity.
