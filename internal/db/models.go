@@ -183,6 +183,30 @@ type HealthcheckConfig struct {
 	Disable     bool     `json:"disable,omitempty"`
 }
 
+// ContainerOptions are the Compose service keys that only change how the
+// container is run. A nil value means the service sets none of them.
+type ContainerOptions struct {
+	Entrypoint         []string `json:"entrypoint,omitempty"`      // list form, used as is
+	EntrypointLine     string   `json:"entrypoint_line,omitempty"` // string form, split like command
+	ResetEntrypoint    bool     `json:"reset_entrypoint,omitempty"`
+	User               string   `json:"user,omitempty"`
+	WorkingDir         string   `json:"working_dir,omitempty"`
+	Hostname           string   `json:"hostname,omitempty"`
+	CapDrop            []string `json:"cap_drop,omitempty"`
+	NoNewPrivileges    bool     `json:"no_new_privileges,omitempty"`
+	ExtraHosts         []string `json:"extra_hosts,omitempty"` // "host:ip"
+	Tmpfs              []string `json:"tmpfs,omitempty"`
+	ShmSize            string   `json:"shm_size,omitempty"`
+	Init               bool     `json:"init,omitempty"`
+	ReadOnly           bool     `json:"read_only,omitempty"`
+	Tty                bool     `json:"tty,omitempty"`
+	StdinOpen          bool     `json:"stdin_open,omitempty"`
+	StopSignal         string   `json:"stop_signal,omitempty"`
+	StopTimeoutSeconds *int     `json:"stop_timeout_seconds,omitempty"`
+	Ulimits            []string `json:"ulimits,omitempty"` // "name=soft:hard"
+	Sysctls            []string `json:"sysctls,omitempty"` // "key=value"
+}
+
 // Service represents a specific service defined inside a Stack.
 type Service struct {
 	ID                 string             `gorm:"primaryKey;type:varchar(255)" json:"id"`
@@ -194,6 +218,8 @@ type Service struct {
 	UnikernelConfig    *UnikernelConfig   `gorm:"-" json:"unikernel_config,omitempty"`
 	HealthcheckRaw     []byte             `gorm:"type:text" json:"-"`
 	Healthcheck        *HealthcheckConfig `gorm:"-" json:"healthcheck,omitempty"`
+	OptionsRaw         []byte             `gorm:"type:text" json:"-"`
+	Options            *ContainerOptions  `gorm:"-" json:"options,omitempty"`
 	DesiredReplicas    int                `json:"desired_replicas"`
 	ConstraintsRaw     []byte             `gorm:"type:json" json:"-"`
 	Constraints        []string           `gorm:"-" json:"constraints"`
@@ -318,6 +344,11 @@ func (s *Service) BeforeSave(_ *gorm.DB) (err error) {
 	} else {
 		s.HealthcheckRaw = nil
 	}
+	if s.Options != nil {
+		s.OptionsRaw = marshalField(s.Options, []byte("{}"))
+	} else {
+		s.OptionsRaw = nil
+	}
 	return nil
 }
 
@@ -346,6 +377,12 @@ func (s *Service) AfterFind(_ *gorm.DB) (err error) {
 		var hc HealthcheckConfig
 		if err := json.Unmarshal(s.HealthcheckRaw, &hc); err == nil {
 			s.Healthcheck = &hc
+		}
+	}
+	if len(s.OptionsRaw) > 0 {
+		var opts ContainerOptions
+		if err := json.Unmarshal(s.OptionsRaw, &opts); err == nil {
+			s.Options = &opts
 		}
 	}
 	if s.Constraints == nil {

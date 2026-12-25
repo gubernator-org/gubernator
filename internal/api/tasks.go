@@ -32,6 +32,7 @@ type TaskWithImage struct {
 	Constraints     []string              `json:"constraints"`
 	UnikernelConfig *db.UnikernelConfig   `json:"unikernel_config,omitempty"`
 	Healthcheck     *db.HealthcheckConfig `json:"healthcheck,omitempty"`
+	Options         *db.ContainerOptions  `json:"options,omitempty"`
 }
 
 // NodeTasksHandler Get assigned tasks for a node.
@@ -121,6 +122,7 @@ func NodeTasksHandler(c *gin.Context) {
 			Constraints:     svc.Constraints,
 			UnikernelConfig: svc.UnikernelConfig,
 			Healthcheck:     svc.Healthcheck,
+			Options:         svc.Options,
 		})
 	}
 

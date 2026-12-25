@@ -250,17 +250,44 @@ services:
 
 ## 7. Supported Compose Fields
 
-Gubernator's parser focuses on the fields necessary for container scheduling, security admission, and networking:
+These service keys are applied:
 
-* `image`: The container image to pull, verify signatures, and run.
-* `labels`: Service-level metadata for Ingress routing, Security Gatekeeper, and Sloth SLOs.
-* `ports`: Ports to expose (also used for Ingress target detection).
-* `environment`: Environment variables (supports both map and array formats).
-* `volumes`: Local, shared `/var/contenedores/`, and named volume mounts.
-* `command`: Overrides the default container command.
-* `depends_on`: Ensures proper startup ordering of services.
-* `deploy.replicas`: Number of container instances to spawn.
-* `deploy.placement.constraints`: Node hardware affinity (e.g. `gbnt.node.gpu == nvidia`, `node.role == worker`) and stack constraints.
+| Key | Effect |
+| --- | --- |
+| `image` | Image to pull, verify and run. |
+| `ports` | Published ports (also used for Ingress target detection). |
+| `environment` | Environment variables, as a map or a list. |
+| `volumes` | Host paths, shared `/var/contenedores/` paths and named volumes (short syntax). |
+| `command` | Overrides the image command. |
+| `entrypoint` | Overrides the image entrypoint. `""` or `[]` resets it. |
+| `user`, `working_dir`, `hostname` | `--user`, `--workdir`, `--hostname`. |
+| `healthcheck` | `test`, `interval`, `timeout`, `start_period`, `retries`, `disable`. |
+| `dns`, `dns_search` | DNS servers and search domains. |
+| `extra_hosts` | Extra `/etc/hosts` entries, as a list (`host:ip` or `host=ip`) or a map. |
+| `cap_drop` | Linux capabilities to drop. |
+| `security_opt` | Only `no-new-privileges`. |
+| `read_only`, `tmpfs`, `shm_size` | Read-only root filesystem, tmpfs mounts, size of `/dev/shm`. |
+| `init`, `tty`, `stdin_open` | `--init`, `--tty`, `--interactive`. |
+| `stop_signal`, `stop_grace_period` | Signal and time allowed to stop, e.g. `1m30s`. |
+| `ulimits` | A number, or `soft` and `hard`. |
+| `sysctls` | Only the settings a container can have of its own: `net.*`, `fs.mqueue.*` and the `kernel.msg*`, `kernel.sem`, `kernel.shm*` and `kernel.domainname` ones. |
+| `labels`, `deploy.labels` | Metadata for Ingress routing, placement, Security Gatekeeper and Sloth SLOs. |
+| `deploy.replicas` | Number of container instances. |
+| `deploy.placement` | Node constraints (e.g. `node.role == worker`), stack constraints and spread preferences. |
+| `deploy.resources`, `cpus`, `mem_limit`, `mem_reservation` | CPU and memory limits and reservations. |
+| `runtime` | `docker` or `unikernel`. |
+
+Unikernel services do not apply the container options (`entrypoint` through `sysctls`).
+
+Everything else is ignored, and deploying reports it as a warning (in the manager log, in the API response, after `gbnt stack deploy` and in Compose Studio). The same happens to a value that cannot be used. The most common cases:
+
+* `privileged`, `cap_add`, `devices`, `pid`, `ipc`, `network_mode`, `userns_mode`, `cgroup_parent`, `group_add` and other `security_opt` values would give the container access to the host.
+* `env_file` and `build` refer to files that are not on the manager. Use `environment`, or a prebuilt image.
+* `networks` and `container_name`: every service joins `gbnt-net` and is reachable by its service name.
+* `depends_on`: services start in any order.
+* `restart`: Gubernator keeps every replica running, so every service behaves as `unless-stopped`.
+* Volume `driver` and `driver_opts`: a local volume is created instead.
+* `${VARIABLE}` references are not substituted. `${secret:NAME}` is supported.
 
 ---
 
@@ -541,7 +568,7 @@ services:
       start_period: 5s
 ```
 
-* **`restart: unless-stopped`:** Automatically restarts the container if it crashes or the Centurion host reboots.
+* **Restart policy:** containers are restarted if they crash or the Centurion host reboots. This is always `unless-stopped`; `restart: "no"` and `on-failure` are reported and treated the same way.
 * **`healthcheck`:** Docker Engine periodically probes the container. The Gubernator dashboard displays health status chips (`healthy`, `unhealthy`, `starting`).
 
 ---

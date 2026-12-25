@@ -75,6 +75,7 @@ var stackDeployCmd = &cobra.Command{
 
 			fmt.Printf("🚀 Stack '%s' deployed successfully from Master server (%s)!\n", resolvedName, serverComposeFile)
 			fmt.Println("The Governor has dispatched the Centurions to schedule the tasks.")
+			printComposeWarnings(os.Stderr, successResp)
 			return
 		}
 
@@ -175,7 +176,16 @@ var stackDeployCmd = &cobra.Command{
 			fmt.Println("ℹ️  Note: Conflicting host ports were automatically remapped to free available ports.")
 		}
 		fmt.Println("The Governor has dispatched the Centurions to schedule the tasks.")
+		printComposeWarnings(os.Stderr, successResp)
 	},
+}
+
+// printComposeWarnings lists the compose settings the manager did not apply.
+func printComposeWarnings(w io.Writer, resp map[string]interface{}) {
+	warnings, _ := resp["warnings"].([]interface{})
+	for _, warning := range warnings {
+		_, _ = fmt.Fprintf(w, "⚠️  %v\n", warning)
+	}
 }
 
 var stackServerLsCmd = &cobra.Command{

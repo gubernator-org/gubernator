@@ -131,6 +131,7 @@ class ClusterApi {
           stackId: body['stack_id'] as String?,
           remappedCompose: body['compose'] as String?,
           conflicts: conflicts,
+          warnings: (body['warnings'] as List<dynamic>?)?.cast<String>() ?? const [],
         );
       } else if (response.statusCode == 409) {
         final body = jsonDecode(response.body) as Map<String, dynamic>;
@@ -571,6 +572,18 @@ class ClusterApi {
       return data['compose'] ?? '';
     }
     throw Exception('Failed to fetch compose');
+  }
+
+  /// Like [updateStackCompose], returning the compose settings that have no effect.
+  static Future<List<String>> updateStackComposeWarnings(String id, String compose) async {
+    final response = await http.put(
+      Uri.parse('/api/stack/$id/compose'),
+      headers: authHeaders,
+      body: jsonEncode({'compose': compose}),
+    );
+    if (response.statusCode != 200) return const [];
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    return (body['warnings'] as List<dynamic>?)?.cast<String>() ?? const [];
   }
 
   /// Saves updated compose YAML for a stack.
