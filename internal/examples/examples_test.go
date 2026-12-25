@@ -172,19 +172,19 @@ func TestSaveServerStackFile(t *testing.T) {
 
 func TestUnikernelAndHybridExamplesYAML(t *testing.T) {
 	expected := map[string]string{
-		"01-unikernel-nginx-edge.yml":       "unikernel",
-		"02-unikernel-redis-cache.yml":      "unikernel",
+		"01-unikernel-nginx-edge.yml":        "unikernel",
+		"02-unikernel-redis-cache.yml":       "unikernel",
 		"03-unikernel-labels-helloworld.yml": "unikernel",
-		"04-hybrid-gateway-postgres.yml":    "hybrid",
-		"05-hybrid-edge-redis-api.yml":      "hybrid",
+		"04-hybrid-gateway-postgres.yml":     "hybrid",
+		"05-hybrid-edge-redis-api.yml":       "hybrid",
 	}
 
 	type testCompose struct {
 		XGbntRuntime string `yaml:"x-gbnt-runtime"`
 		Services     map[string]struct {
-			Image   string            `yaml:"image"`
-			Runtime string            `yaml:"runtime"`
-			Labels  interface{}       `yaml:"labels"`
+			Image   string      `yaml:"image"`
+			Runtime string      `yaml:"runtime"`
+			Labels  interface{} `yaml:"labels"`
 			Deploy  struct {
 				Placement struct {
 					Constraints []string `yaml:"constraints"`

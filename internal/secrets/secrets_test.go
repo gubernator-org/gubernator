@@ -227,3 +227,28 @@ func TestRevealSecretAndVaultAccessTokens(t *testing.T) {
 		t.Fatalf("expected 0 tokens after revoke, got %d", len(listAfter))
 	}
 }
+
+func TestUpsertSecretWithoutScope(t *testing.T) {
+	setupTestDB(t)
+
+	created, err := UpsertSecret("SHARED_KEY", "value-1", "", "", "admin")
+	if err != nil || created.Scope != "global" {
+		t.Fatalf("new secret without a scope: got %+v (%v), want global", created, err)
+	}
+
+	if _, err := UpsertSecret("PAYMENTS_KEY", "value-1", "", "payments", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := UpsertSecret("PAYMENTS_KEY", "value-2", "", "", "admin")
+	if err != nil || rotated.Scope != "payments" || rotated.Version != 2 {
+		t.Fatalf("rotation without a scope: got %+v (%v), want version 2 still scoped to payments", rotated, err)
+	}
+	if _, err := GetSecretValue("PAYMENTS_KEY", "other-stack"); err == nil {
+		t.Error("another stack can read the secret after rotating it")
+	}
+
+	moved, err := UpsertSecret("PAYMENTS_KEY", "value-3", "", "global", "admin")
+	if err != nil || moved.Scope != "global" {
+		t.Fatalf("explicit scope: got %+v (%v), want global", moved, err)
+	}
+}
