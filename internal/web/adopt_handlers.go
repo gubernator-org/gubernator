@@ -107,6 +107,10 @@ func unmanagedAdoptHandler(c *gin.Context) {
 		return
 	}
 
+	// Containers recreated from these records need the options of the adopted file.
+	var adopted composeFile
+	_ = yaml.Unmarshal([]byte(composeYAML), &adopted)
+
 	now := time.Now()
 	stackID := "stack-" + uuid.New().String()[:8]
 	newStack := db.Stack{
@@ -138,6 +142,7 @@ func unmanagedAdoptHandler(c *gin.Context) {
 			Command:         svcMeta.Command,
 			CpuLimit:        svcMeta.CpuLimit,
 			MemoryLimit:     svcMeta.MemoryLimit,
+			Options:         adopted.Services[svcMeta.ServiceName].Container(),
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}

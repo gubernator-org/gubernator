@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
+	"github.com/gubernator-org/gubernator/internal/compose"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/storage"
@@ -110,32 +111,32 @@ func ClearTaskVolumeOverrides(taskID string) {
 
 // RolloutRequest configures a rollout/rollback/rollforward execution.
 type RolloutRequest struct {
-	StackIDOrName  string
-	ComposeRaw     string
-	Strategy       string // optional override: "blue-green", "rolling", "recreate"
-	TriggerSource  string
-	Actor          string
-	ChangeNote     string
+	StackIDOrName   string
+	ComposeRaw      string
+	Strategy        string // optional override: "blue-green", "rolling", "recreate"
+	TriggerSource   string
+	Actor           string
+	ChangeNote      string
 	ParentRevision  int
 	RestoreRevision int // When > 0 (rollback/rollforward), activates this existing revision number instead of appending a new one
 	PinDigests      bool
-	PinnedGitSHAs  map[string]string
-	ImageDigests   map[string]string
-	TargetNode     string
+	PinnedGitSHAs   map[string]string
+	ImageDigests    map[string]string
+	TargetNode      string
 }
 
 // RolloutResult summarizes the outcome of a rollout or rollback/rollforward.
 type RolloutResult struct {
-	StackID        string       `json:"stack_id"`
-	StackName      string       `json:"stack_name"`
-	RevisionNumber int          `json:"revision_number"`
-	Strategy       string       `json:"strategy"`
-	ActiveSlot     string       `json:"active_slot,omitempty"`
-	RolloutStatus  string       `json:"rollout_status"`
-	PreviewHost    string       `json:"preview_host,omitempty"`
-	InstantSwitch  bool         `json:"instant_switch,omitempty"`
-	Warning        string       `json:"warning,omitempty"`
-	Message        string       `json:"message"`
+	StackID        string `json:"stack_id"`
+	StackName      string `json:"stack_name"`
+	RevisionNumber int    `json:"revision_number"`
+	Strategy       string `json:"strategy"`
+	ActiveSlot     string `json:"active_slot,omitempty"`
+	RolloutStatus  string `json:"rollout_status"`
+	PreviewHost    string `json:"preview_host,omitempty"`
+	InstantSwitch  bool   `json:"instant_switch,omitempty"`
+	Warning        string `json:"warning,omitempty"`
+	Message        string `json:"message"`
 }
 
 func nextSlot(current string) string {
@@ -193,6 +194,7 @@ func executeRolloutLocked(ctx context.Context, stack *db.Stack, req RolloutReque
 	if err != nil {
 		return nil, err
 	}
+	compose.LogWarnings(stack.Name, compose.Warnings(composeRaw))
 
 	// Determine target nodes for Git distribution
 	var targetNodes []db.Node
@@ -292,23 +294,31 @@ func executeBlueGreen(
 			svc.Constraints = def.Constraints
 			svc.CpuLimit = def.CpuLimit
 			svc.MemoryLimit = def.MemoryLimit
+			svc.CpuReservation, svc.MemoryReservation = def.CpuReservation, def.MemoryReservation
+			svc.DNS, svc.DnsSearch = def.DNS, def.DnsSearch
 			svc.Healthcheck = def.Healthcheck
+			svc.Options = def.Options
 		} else {
 			svc = db.Service{
-				ID:              uuid.New().String(),
-				StackID:         stack.ID,
-				Name:            name,
-				Image:           def.Image,
-				Runtime:         db.RuntimeDocker,
-				Healthcheck:     def.Healthcheck,
-				DesiredReplicas: def.Replicas,
-				Constraints:     def.Constraints,
-				Ports:           def.Ports,
-				Env:             def.Env,
-				Volumes:         def.Volumes,
-				Command:         def.Command,
-				CpuLimit:        def.CpuLimit,
-				MemoryLimit:     def.MemoryLimit,
+				ID:                uuid.New().String(),
+				StackID:           stack.ID,
+				Name:              name,
+				Image:             def.Image,
+				Runtime:           db.RuntimeDocker,
+				Healthcheck:       def.Healthcheck,
+				Options:           def.Options,
+				DesiredReplicas:   def.Replicas,
+				Constraints:       def.Constraints,
+				Ports:             def.Ports,
+				Env:               def.Env,
+				Volumes:           def.Volumes,
+				Command:           def.Command,
+				CpuLimit:          def.CpuLimit,
+				MemoryLimit:       def.MemoryLimit,
+				CpuReservation:    def.CpuReservation,
+				MemoryReservation: def.MemoryReservation,
+				DNS:               def.DNS,
+				DnsSearch:         def.DnsSearch,
 			}
 			db.DB.Create(&svc)
 		}
@@ -600,7 +610,11 @@ func executeRolling(
 			svc.Command = def.Command
 			svc.DesiredReplicas = def.Replicas
 			svc.Constraints = def.Constraints
+			svc.CpuLimit, svc.MemoryLimit = def.CpuLimit, def.MemoryLimit
+			svc.CpuReservation, svc.MemoryReservation = def.CpuReservation, def.MemoryReservation
+			svc.DNS, svc.DnsSearch = def.DNS, def.DnsSearch
 			svc.Healthcheck = def.Healthcheck
+			svc.Options = def.Options
 		} else {
 			svc = db.Service{
 				ID:              uuid.New().String(),
@@ -609,12 +623,20 @@ func executeRolling(
 				Image:           def.Image,
 				Runtime:         db.RuntimeDocker,
 				Healthcheck:     def.Healthcheck,
+				Options:         def.Options,
 				DesiredReplicas: def.Replicas,
 				Constraints:     def.Constraints,
 				Ports:           def.Ports,
 				Env:             def.Env,
 				Volumes:         def.Volumes,
 				Command:         def.Command,
+				CpuLimit:        def.CpuLimit,
+				MemoryLimit:     def.MemoryLimit,
+
+				CpuReservation:    def.CpuReservation,
+				MemoryReservation: def.MemoryReservation,
+				DNS:               def.DNS,
+				DnsSearch:         def.DnsSearch,
 			}
 			db.DB.Create(&svc)
 		}
@@ -1248,19 +1270,31 @@ type rolloutServiceDef struct {
 	CpuLimit    string
 	MemoryLimit string
 	Healthcheck *db.HealthcheckConfig
+	Options     *db.ContainerOptions
+
+	CpuReservation    string
+	MemoryReservation string
+	DNS               []string
+	DnsSearch         []string
 }
 
 func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServiceDef, error) {
 	var doc struct {
 		Services map[string]struct {
-			Image       string      `yaml:"image"`
-			Ports       []string    `yaml:"ports"`
-			Environment interface{} `yaml:"environment"`
-			Volumes     []string    `yaml:"volumes"`
-			Command     interface{} `yaml:"command"`
-			Labels      interface{} `yaml:"labels"`
-			Cpus        string      `yaml:"cpus"`
-			MemLimit    string      `yaml:"mem_limit"`
+			compose.Options `yaml:",inline"`
+
+			DNS            compose.Lenient[compose.StringOrSlice] `yaml:"dns"`
+			DnsSearch      compose.Lenient[compose.StringOrSlice] `yaml:"dns_search"`
+			MemReservation compose.FlexString                     `yaml:"mem_reservation"`
+
+			Image       string             `yaml:"image"`
+			Ports       []string           `yaml:"ports"`
+			Environment interface{}        `yaml:"environment"`
+			Volumes     []string           `yaml:"volumes"`
+			Command     interface{}        `yaml:"command"`
+			Labels      interface{}        `yaml:"labels"`
+			Cpus        compose.FlexString `yaml:"cpus"`
+			MemLimit    compose.FlexString `yaml:"mem_limit"`
 			Healthcheck *struct {
 				Test        interface{} `yaml:"test"`
 				Interval    string      `yaml:"interval"`
@@ -1275,12 +1309,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 				Placement struct {
 					Constraints []string `yaml:"constraints"`
 				} `yaml:"placement"`
-				Resources struct {
-					Limits struct {
-						Cpus   string `yaml:"cpus"`
-						Memory string `yaml:"memory"`
-					} `yaml:"limits"`
-				} `yaml:"resources"`
+				Resources compose.Lenient[compose.Resources] `yaml:"resources"`
 			} `yaml:"deploy"`
 		} `yaml:"services"`
 	}
@@ -1288,6 +1317,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 		return nil, fmt.Errorf("parse compose YAML: %w", err)
 	}
 	out := make(map[string]rolloutServiceDef, len(doc.Services))
+	entrypointCommands := compose.EntrypointCommands(composeRaw)
 	for name, s := range doc.Services {
 		replicas := s.Deploy.Replicas
 		if replicas <= 0 {
@@ -1322,14 +1352,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			}
 			cmd = strings.Join(parts, " ")
 		}
-		cpuLim := s.Deploy.Resources.Limits.Cpus
-		if cpuLim == "" {
-			cpuLim = s.Cpus
-		}
-		memLim := s.Deploy.Resources.Limits.Memory
-		if memLim == "" {
-			memLim = s.MemLimit
-		}
+		limits := s.Deploy.Resources.Value.Resolve(s.Cpus, s.MemLimit, s.MemReservation, flattenAnyLabels(s.Labels))
 		var hc *db.HealthcheckConfig
 		if s.Healthcheck != nil {
 			var testSlice []string
@@ -1362,9 +1385,20 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			Volumes:     s.Volumes,
 			Command:     cmd,
 			Constraints: constraints,
-			CpuLimit:    cpuLim,
-			MemoryLimit: memLim,
+			CpuLimit:    limits.Cpu,
+			MemoryLimit: limits.Memory,
 			Healthcheck: hc,
+			Options:     s.Container(),
+
+			CpuReservation:    limits.CpuReservation,
+			MemoryReservation: limits.MemoryReservation,
+			DNS:               s.DNS.Value.Servers(),
+			DnsSearch:         s.DnsSearch.Value.Servers(),
+		}
+		if quoted, ok := entrypointCommands[name]; ok {
+			def := out[name]
+			def.Command = quoted
+			out[name] = def
 		}
 	}
 	return out, nil

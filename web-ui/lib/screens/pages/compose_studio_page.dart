@@ -884,9 +884,11 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
     }
 
     setState(() => _deploying = true);
+    var warnings = const <String>[];
     try {
       if (_selectedStackId == 'new') {
         final result = await ApiService.deployStackDetailed(name, _codeController.text, targetNode: _selectedNode);
+        warnings = result.warnings;
         if (!result.success) {
           if (result.isConflict && result.conflicts.isNotEmpty && mounted) {
             setState(() => _deploying = false);
@@ -906,6 +908,7 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
                 autoRemapPorts: true,
               );
               if (!remapRes.success) throw Exception(remapRes.error);
+              warnings = remapRes.warnings;
               if (remapRes.remappedCompose != null && remapRes.remappedCompose!.isNotEmpty) {
                 _codeController.fullText = remapRes.remappedCompose!;
               }
@@ -918,6 +921,7 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
                 force: true,
               );
               if (!forceRes.success) throw Exception(forceRes.error);
+              warnings = forceRes.warnings;
             } else {
               return;
             }
@@ -926,7 +930,7 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
           }
         }
       } else {
-        await ApiService.updateStackCompose(_selectedStackId, _codeController.text);
+        warnings = await ApiService.updateStackComposeWarnings(_selectedStackId, _codeController.text);
         final ok = await ApiService.redeployStack(_selectedStackId);
         if (!ok) throw Exception('Failed to redeploy stack');
       }
@@ -948,6 +952,7 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
             behavior: SnackBarBehavior.floating,
           ),
         );
+        if (warnings.isNotEmpty) _showComposeWarnings(warnings);
       }
     } catch (e) {
       if (mounted) {
@@ -958,6 +963,26 @@ class _ComposeStudioPageState extends State<ComposeStudioPage> {
     } finally {
       if (mounted) setState(() => _deploying = false);
     }
+  }
+
+  void _showComposeWarnings(List<String> warnings) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.amber),
+            SizedBox(width: 8),
+            Text('Deployed with ignored settings'),
+          ],
+        ),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(child: SelectableText(warnings.join('\n'))),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))],
+      ),
+    );
   }
 
   void _applySmartMerge(MergeResult result) {

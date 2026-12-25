@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
+	composespec "github.com/gubernator-org/gubernator/internal/compose"
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/examples"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
@@ -95,44 +96,11 @@ func (l *LabelsMap) UnmarshalYAML(value *yaml.Node) error {
 	return fmt.Errorf("invalid labels format: must be a list or map")
 }
 
-// CommandVal handles both scalar string (e.g. "caddy run") and sequence list (e.g. ["caddy", "run"]) formats for command in YAML.
-type CommandVal string
-
-func (c *CommandVal) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		*c = CommandVal(value.Value)
-		return nil
-	}
-	if value.Kind == yaml.SequenceNode {
-		var list []string
-		if err := value.Decode(&list); err != nil {
-			return err
-		}
-		var parts []string
-		for _, item := range list {
-			if strings.ContainsAny(item, " \t\n\"'") {
-				escaped := strings.ReplaceAll(item, "'", "'\\''")
-				parts = append(parts, fmt.Sprintf("'%s'", escaped))
-			} else {
-				parts = append(parts, item)
-			}
-		}
-		*c = CommandVal(strings.Join(parts, " "))
-		return nil
-	}
-	return nil
-}
+// CommandVal handles both scalar string and sequence list formats for command in YAML.
+type CommandVal = composespec.Command
 
 // FlexString handles both scalar strings ("1.0", "2G") and numbers (1.0, 2, 512) in YAML.
-type FlexString string
-
-func (f *FlexString) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		*f = FlexString(value.Value)
-		return nil
-	}
-	return nil
-}
+type FlexString = composespec.FlexString
 
 type ComposeFile struct {
 	Name       string                    `yaml:"name"`           // Top-level name in compose file
@@ -174,88 +142,18 @@ func (p *PlacementPreferences) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
-// StringOrSlice handles both scalar string (e.g. "192.168.252.39") and sequence list (e.g. ["192.168.252.39", "8.8.8.8"]) formats in YAML.
-type StringOrSlice []string
-
-func (s *StringOrSlice) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		if strings.TrimSpace(value.Value) != "" {
-			*s = []string{strings.TrimSpace(value.Value)}
-		} else {
-			*s = []string{}
-		}
-		return nil
-	}
-	if value.Kind == yaml.SequenceNode {
-		var list []string
-		if err := value.Decode(&list); err != nil {
-			return err
-		}
-		var clean []string
-		for _, item := range list {
-			t := strings.TrimSpace(item)
-			if t != "" {
-				clean = append(clean, t)
-			}
-		}
-		*s = clean
-		return nil
-	}
-	return nil
-}
-
-// HealthcheckTest parses Docker Compose healthcheck.test in either scalar string or list form.
-type HealthcheckTest []string
-
-func (h *HealthcheckTest) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		t := strings.TrimSpace(value.Value)
-		if t != "" {
-			*h = []string{"CMD-SHELL", t}
-		}
-		return nil
-	}
-	if value.Kind == yaml.SequenceNode {
-		var list []string
-		if err := value.Decode(&list); err != nil {
-			return err
-		}
-		*h = list
-		return nil
-	}
-	return nil
-}
-
-// ComposeHealthcheck mirrors standard Docker Compose healthcheck configuration.
-type ComposeHealthcheck struct {
-	Test        HealthcheckTest `yaml:"test"`
-	Interval    string          `yaml:"interval"`
-	Timeout     string          `yaml:"timeout"`
-	StartPeriod string          `yaml:"start_period"`
-	Retries     int             `yaml:"retries"`
-	Disable     bool            `yaml:"disable"`
-}
-
-func convertComposeHealthcheck(hc *ComposeHealthcheck) *db.HealthcheckConfig {
-	if hc == nil {
-		return nil
-	}
-	if !hc.Disable && len(hc.Test) == 0 && hc.Interval == "" && hc.Timeout == "" && hc.StartPeriod == "" && hc.Retries == 0 {
-		return nil
-	}
-	return &db.HealthcheckConfig{
-		Test:        []string(hc.Test),
-		Interval:    strings.TrimSpace(hc.Interval),
-		Timeout:     strings.TrimSpace(hc.Timeout),
-		StartPeriod: strings.TrimSpace(hc.StartPeriod),
-		Retries:     hc.Retries,
-		Disable:     hc.Disable,
-	}
-}
+// The types shared with the dashboard and rollout parsers live in internal/compose.
+type (
+	StringOrSlice      = composespec.StringOrSlice
+	HealthcheckTest    = composespec.HealthcheckTest
+	ComposeHealthcheck = composespec.Healthcheck
+)
 
 // ComposeService maps a docker-compose service definition, capturing all
 // fields needed to run a container or unikernel: image, runtime, replicas, ports, env, volumes, command, placement.
 type ComposeService struct {
+	composespec.Options `yaml:",inline"`
+
 	Image          string              `yaml:"image"`
 	Runtime        string              `yaml:"runtime"`        // Standard Compose runtime field (e.g. "unikernel", "runc", "docker")
 	RuntimeExt     string              `yaml:"x-gbnt-runtime"` // Optional Gubernator service runtime extension
@@ -269,9 +167,9 @@ type ComposeService struct {
 	Command        CommandVal          `yaml:"command"`     // handles both string and list formats
 	Labels         LabelsMap           `yaml:"labels"`      // handles service labels (e.g. gbnt.slo.*, gbnt.unikernel.*)
 	Healthcheck    *ComposeHealthcheck `yaml:"healthcheck"` // Standard Compose healthcheck block
-	Cpus           FlexString        `yaml:"cpus"`
-	MemLimit       FlexString        `yaml:"mem_limit"`
-	MemReservation FlexString        `yaml:"mem_reservation"`
+	Cpus           FlexString          `yaml:"cpus"`
+	MemLimit       FlexString          `yaml:"mem_limit"`
+	MemReservation FlexString          `yaml:"mem_reservation"`
 	Deploy         struct {
 		Replicas  int       `yaml:"replicas"`
 		Labels    LabelsMap `yaml:"labels"`
@@ -279,17 +177,13 @@ type ComposeService struct {
 			Constraints []string             `yaml:"constraints"`
 			Preferences PlacementPreferences `yaml:"preferences"`
 		} `yaml:"placement"`
-		Resources struct {
-			Limits struct {
-				Cpus   FlexString `yaml:"cpus"`
-				Memory FlexString `yaml:"memory"`
-			} `yaml:"limits"`
-			Reservations struct {
-				Cpus   FlexString `yaml:"cpus"`
-				Memory FlexString `yaml:"memory"`
-			} `yaml:"reservations"`
-		} `yaml:"resources"`
+		Resources composespec.Resources `yaml:"resources"`
 	} `yaml:"deploy"`
+}
+
+// limits resolves the resource settings from deploy, service keys and labels.
+func (s ComposeService) limits() composespec.Limits {
+	return s.Deploy.Resources.Resolve(s.Cpus, s.MemLimit, s.MemReservation, s.Labels)
 }
 
 type StackDeployRequest struct {
@@ -308,7 +202,7 @@ type StackDeployRequest struct {
 // @Accept json
 // @Produce json
 // @Param request body StackDeployRequest true "Stack Deploy Request"
-// @Success 200 {object} map[string]string
+// @Success 200 {object} map[string]interface{} "stack_id, name and, when settings have no effect, warnings"
 // @Failure 400 {object} map[string]string
 // @Failure 409 {object} map[string]interface{}
 // @Router /v1/stack/deploy [post]
@@ -344,6 +238,9 @@ func StackDeployHandler(c *gin.Context) {
 	if len(conflicts) > 0 {
 		resp["remapped_conflicts"] = conflicts
 	}
+	if warnings := composespec.StackWarnings(stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -369,12 +266,16 @@ func StackSaveHandler(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"message":  "Stack saved successfully (draft mode, containers not deployed)",
 		"stack_id": stack.ID,
 		"name":     stack.Name,
 		"status":   "saved",
-	})
+	}
+	if warnings := composespec.StackWarnings(stack); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // SaveStackRaw parses compose YAML, creates or updates the db.Stack and db.Service records,
@@ -490,22 +391,7 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 				constraints = append(constraints, fmt.Sprintf("%s=%s", k, v))
 			}
 
-			cpuLimit := string(srvDef.Deploy.Resources.Limits.Cpus)
-			if cpuLimit == "" {
-				cpuLimit = string(srvDef.Cpus)
-			}
-			if cpuLimit == "" {
-				cpuLimit = srvDef.Labels["gbnt.resources.cpus"]
-			}
-			memLimit := string(srvDef.Deploy.Resources.Limits.Memory)
-			if memLimit == "" {
-				memLimit = string(srvDef.MemLimit)
-			}
-			if memLimit == "" {
-				memLimit = srvDef.Labels["gbnt.resources.memory"]
-			}
-			cpuRes := string(srvDef.Deploy.Resources.Reservations.Cpus)
-			memRes := string(srvDef.Deploy.Resources.Reservations.Memory)
+			limits := srvDef.limits()
 
 			svcXRuntime := srvDef.RuntimeExt
 			if svcXRuntime == "" {
@@ -514,7 +400,7 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 			svcRuntime, ukCfg := unikernel.ResolveServiceRuntime(
 				stackHint, srvDef.Runtime, svcXRuntime, srvDef.Image,
 				srvDef.Labels, srvDef.Deploy.Labels, srvDef.Deploy.Placement.Constraints,
-				cpuLimit, memLimit, string(srvDef.Command),
+				limits.Cpu, limits.Memory, string(srvDef.Command),
 			)
 			serviceRuntimes = append(serviceRuntimes, svcRuntime)
 
@@ -525,19 +411,20 @@ func SaveStackRaw(reqName, composeRawInput, targetNode string) (*db.Stack, error
 				Image:             srvDef.Image,
 				Runtime:           svcRuntime,
 				UnikernelConfig:   ukCfg,
-				Healthcheck:       convertComposeHealthcheck(srvDef.Healthcheck),
+				Healthcheck:       srvDef.Healthcheck.Config(),
+				Options:           srvDef.Container(),
 				DesiredReplicas:   replicas,
 				Constraints:       constraints,
 				Ports:             srvDef.Ports,
 				Env:               []string(srvDef.Environment),
 				Volumes:           srvDef.Volumes,
-				DNS:               []string(srvDef.DNS),
-				DnsSearch:         []string(srvDef.DnsSearch),
+				DNS:               srvDef.DNS.Servers(),
+				DnsSearch:         srvDef.DnsSearch.Servers(),
 				Command:           string(srvDef.Command),
-				CpuLimit:          cpuLimit,
-				MemoryLimit:       memLimit,
-				CpuReservation:    cpuRes,
-				MemoryReservation: memRes,
+				CpuLimit:          limits.Cpu,
+				MemoryLimit:       limits.Memory,
+				CpuReservation:    limits.CpuReservation,
+				MemoryReservation: limits.MemoryReservation,
 			}
 			db.DB.Create(&service)
 		}
@@ -1177,25 +1064,7 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 
 		slog.Info("parsed compose service labels", "name", srvName, "labels", srvDef.Labels, "deploy_labels", srvDef.Deploy.Labels, "constraints", constraints)
 
-		cpuLimit := string(srvDef.Deploy.Resources.Limits.Cpus)
-		if cpuLimit == "" {
-			cpuLimit = string(srvDef.Cpus)
-		}
-		if cpuLimit == "" {
-			cpuLimit = srvDef.Labels["gbnt.resources.cpus"]
-		}
-		memLimit := string(srvDef.Deploy.Resources.Limits.Memory)
-		if memLimit == "" {
-			memLimit = string(srvDef.MemLimit)
-		}
-		if memLimit == "" {
-			memLimit = srvDef.Labels["gbnt.resources.memory"]
-		}
-		cpuRes := string(srvDef.Deploy.Resources.Reservations.Cpus)
-		memRes := string(srvDef.Deploy.Resources.Reservations.Memory)
-		if memRes == "" {
-			memRes = string(srvDef.MemReservation)
-		}
+		limits := srvDef.limits()
 
 		meta := resolvedByService[srvName]
 		service := db.Service{
@@ -1205,19 +1074,20 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			Image:             srvDef.Image,
 			Runtime:           meta.runtime,
 			UnikernelConfig:   meta.ukCfg,
-			Healthcheck:       convertComposeHealthcheck(srvDef.Healthcheck),
+			Healthcheck:       srvDef.Healthcheck.Config(),
+			Options:           srvDef.Container(),
 			DesiredReplicas:   replicas,
 			Constraints:       constraints,
 			Ports:             srvDef.Ports,
 			Env:               []string(srvDef.Environment),
 			Volumes:           srvDef.Volumes,
-			DNS:               []string(srvDef.DNS),
-			DnsSearch:         []string(srvDef.DnsSearch),
+			DNS:               srvDef.DNS.Servers(),
+			DnsSearch:         srvDef.DnsSearch.Servers(),
 			Command:           string(srvDef.Command),
-			CpuLimit:          cpuLimit,
-			MemoryLimit:       memLimit,
-			CpuReservation:    cpuRes,
-			MemoryReservation: memRes,
+			CpuLimit:          limits.Cpu,
+			MemoryLimit:       limits.Memory,
+			CpuReservation:    limits.CpuReservation,
+			MemoryReservation: limits.MemoryReservation,
 		}
 		pending = append(pending, pendingService{service: service, srvDef: srvDef})
 	}
@@ -1380,6 +1250,8 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 
 	// Trigger generation of Prometheus SLO rules
 	_ = slo.SyncSLORulesToPrometheus(db.DB)
+
+	composespec.LogWarnings(stackName, composespec.StackWarnings(&stack))
 
 	stacksDir := examples.DefaultServerStacksDir()
 	if err := os.MkdirAll(stacksDir, 0755); err == nil {

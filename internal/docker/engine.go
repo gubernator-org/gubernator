@@ -26,23 +26,24 @@ func init() {
 type ContainerConfig struct {
 	TaskID            string
 	Image             string
-	Ports             []string // ["8080:80", "443:443"]
-	Env               []string // ["FOO=bar", "BAR=baz"]
-	Volumes           []string // ["/host:/container", "namedvol:/data"]
-	DNS               []string // ["192.168.252.39", "8.8.8.8"]
-	DnsSearch         []string // ["gbnt.local", "gbnt"]
-	Command           string   // optional override command
-	Restart           string   // restart policy e.g. "unless-stopped", "always", "on-failure"
-	CpuLimit          string   // e.g. "1.5"
-	MemoryLimit       string   // e.g. "512M", "2G"
-	MemoryReservation string   // e.g. "128M"
-	ServiceName       string            // sanitized service name for gbnt-net DNS aliases (e.g. "db")
-	StackName         string            // sanitized stack name for gbnt-net DNS aliases (e.g. "wordpress-demo")
-	Slot              string            // optional deployment slot ("blue" / "green")
-	Revision          int               // optional stack revision number
+	Ports             []string              // ["8080:80", "443:443"]
+	Env               []string              // ["FOO=bar", "BAR=baz"]
+	Volumes           []string              // ["/host:/container", "namedvol:/data"]
+	DNS               []string              // ["192.168.252.39", "8.8.8.8"]
+	DnsSearch         []string              // ["gbnt.local", "gbnt"]
+	Command           string                // optional override command
+	Restart           string                // restart policy e.g. "unless-stopped", "always", "on-failure"
+	CpuLimit          string                // e.g. "1.5"
+	MemoryLimit       string                // e.g. "512M", "2G"
+	MemoryReservation string                // e.g. "128M"
+	ServiceName       string                // sanitized service name for gbnt-net DNS aliases (e.g. "db")
+	StackName         string                // sanitized stack name for gbnt-net DNS aliases (e.g. "wordpress-demo")
+	Slot              string                // optional deployment slot ("blue" / "green")
+	Revision          int                   // optional stack revision number
 	IsolateDNS        bool                  // when true, register only slot-scoped DNS aliases (prevents traffic leak during verifying/preview)
 	VolumeOverrides   map[string]string     // optional hostPath -> immutable releaseDir overrides for Git release-dir mounts
 	Healthcheck       *db.HealthcheckConfig // optional standard Docker Compose healthcheck
+	Options           *db.ContainerOptions  // optional Compose run options
 }
 
 // HealthcheckArgs translates a Compose HealthcheckConfig into docker run CLI flags.
@@ -259,12 +260,10 @@ func StartContainer(cfg ContainerConfig) (containerName, ip string, err error) {
 		args = append(args, hcArgs...)
 	}
 
+	optionFlags, commandArgs := OptionArgs(cfg.Options, cfg.Command)
+	args = append(args, optionFlags...)
 	args = append(args, cfg.Image)
-
-	// Optional command override
-	if cfg.Command != "" {
-		args = append(args, splitCommand(cfg.Command)...)
-	}
+	args = append(args, commandArgs...)
 
 	cmd := exec.Command("docker", args...)
 	cmd.Stdout = os.Stdout

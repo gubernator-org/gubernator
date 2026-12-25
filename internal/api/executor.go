@@ -95,6 +95,9 @@ func startLocalExecutor(ctx context.Context) {
 	}
 }
 
+// runSSHCommand is a seam so tests can capture worker commands without SSH.
+var runSSHCommand = (*exec.Cmd).Run
+
 // executeRemoteWorkerTask connects via SSH to the Centurion worker and starts the container or unikernel.
 func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	isUnikernel := svc.Runtime == db.RuntimeUnikernel || task.Runtime == db.RuntimeUnikernel
@@ -121,14 +124,14 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	// 1. Pull image on remote worker and discover worker gbnt-coredns IP on gbnt-net
 	pullCmd := fmt.Sprintf("sudo docker network create gbnt-net 2>/dev/null || true; sudo docker pull '%s'", strings.ReplaceAll(svc.Image, "'", "'\\''"))
 	pullSSHArgs := append(append([]string{}, sshArgs...), fmt.Sprintf("ubuntu@%s", node.IP), pullCmd)
-	_ = exec.Command("ssh", pullSSHArgs...).Run()
+	_ = runSSHCommand(exec.Command("ssh", pullSSHArgs...))
 
 	dnsDiscoverCmd := "sudo docker inspect -f '{{with index .NetworkSettings.Networks \"gbnt-net\"}}{{.IPAddress}}{{end}}' gbnt-coredns 2>/dev/null || true"
 	dnsSSHArgs := append(append([]string{}, sshArgs...), fmt.Sprintf("ubuntu@%s", node.IP), dnsDiscoverCmd)
 	var dnsOut bytes.Buffer
 	dnsCmd := exec.Command("ssh", dnsSSHArgs...)
 	dnsCmd.Stdout = &dnsOut
-	_ = dnsCmd.Run()
+	_ = runSSHCommand(dnsCmd)
 	workerCoreDNSIP := strings.TrimSpace(dnsOut.String())
 
 	db.DB.Model(&db.Task{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
@@ -184,13 +187,13 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	}
 
 	if svc.CpuLimit != "" {
-		dockerArgs = append(dockerArgs, "--cpus", fmt.Sprintf("'%s'", svc.CpuLimit))
+		dockerArgs = append(dockerArgs, "--cpus", fmt.Sprintf("'%s'", strings.ReplaceAll(svc.CpuLimit, "'", "'\\''")))
 	}
 	if svc.MemoryLimit != "" {
-		dockerArgs = append(dockerArgs, "--memory", fmt.Sprintf("'%s'", svc.MemoryLimit))
+		dockerArgs = append(dockerArgs, "--memory", fmt.Sprintf("'%s'", strings.ReplaceAll(svc.MemoryLimit, "'", "'\\''")))
 	}
 	if svc.MemoryReservation != "" {
-		dockerArgs = append(dockerArgs, "--memory-reservation", fmt.Sprintf("'%s'", svc.MemoryReservation))
+		dockerArgs = append(dockerArgs, "--memory-reservation", fmt.Sprintf("'%s'", strings.ReplaceAll(svc.MemoryReservation, "'", "'\\''")))
 	}
 
 	for _, p := range svc.Ports {
@@ -280,11 +283,13 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	for _, hcArg := range docker.HealthcheckArgs(svc.Healthcheck) {
 		dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(hcArg, "'", "'\\''")))
 	}
+	optionFlags, commandArgs := docker.OptionArgs(svc.Options, svc.Command)
+	for _, flag := range optionFlags {
+		dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(flag, "'", "'\\''")))
+	}
 	dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(svc.Image, "'", "'\\''")))
-	if svc.Command != "" {
-		for _, tok := range docker.SplitCommand(svc.Command) {
-			dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(tok, "'", "'\\''")))
-		}
+	for _, tok := range commandArgs {
+		dockerArgs = append(dockerArgs, fmt.Sprintf("'%s'", strings.ReplaceAll(tok, "'", "'\\''")))
 	}
 
 	var prepCmds []string
@@ -327,7 +332,7 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	startCmd := exec.Command("ssh", runSSHArgs...)
 	startCmd.Stdout = &runStdout
 	startCmd.Stderr = &runStderr
-	if err := startCmd.Run(); err != nil {
+	if err := runSSHCommand(startCmd); err != nil {
 		errMsg := strings.TrimSpace(runStderr.String())
 		if errMsg == "" {
 			errMsg = err.Error()
@@ -544,6 +549,7 @@ func executeTask(task db.Task, svc db.Service) {
 		IsolateDNS:        task.TrafficState == db.TrafficVerifying || task.TrafficState == db.TrafficPreview,
 		VolumeOverrides:   rollout.GetTaskVolumeOverrides(task.ID),
 		Healthcheck:       svc.Healthcheck,
+		Options:           svc.Options,
 	}
 
 	containerName, ip, err := docker.StartContainer(cfg)

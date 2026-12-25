@@ -67,14 +67,14 @@ func (n *Node) AfterFind(_ *gorm.DB) (err error) {
 
 // ClusterConfig holds global cluster configurations like the join token, API token, cluster domain, and optional module flags.
 type ClusterConfig struct {
-	ID                          string `gorm:"primaryKey;type:varchar(50)" json:"id"`
-	JoinToken                   string `gorm:"type:varchar(255);not null" json:"join_token"`
-	APIToken                    string `gorm:"type:varchar(255)" json:"api_token"`                                // Bearer token for the REST API (port 4000)
-	TargetVersion               string `gorm:"type:varchar(50)" json:"target_version"`                            // Target version for cluster auto-update
-	ClusterDomain               string `gorm:"type:varchar(255);default:'gbnt.local'" json:"cluster_domain"`      // Base internal DNS domain (default: "gbnt.local")
-	ModuleSecretsEnabled        bool   `gorm:"default:false" json:"module_secrets_enabled"`                       // Optional module: vault-secrets (OpenBao)
-	ModuleHAEnabled             bool   `gorm:"default:false" json:"module_ha_enabled"`                            // Optional module: The Senate (Embedded Raft HA)
-	VaultRootTokenEnc           string `gorm:"type:text" json:"-"`                                                // AES-256-GCM encrypted OpenBao root token
+	ID                   string `gorm:"primaryKey;type:varchar(50)" json:"id"`
+	JoinToken            string `gorm:"type:varchar(255);not null" json:"join_token"`
+	APIToken             string `gorm:"type:varchar(255)" json:"api_token"`                           // Bearer token for the REST API (port 4000)
+	TargetVersion        string `gorm:"type:varchar(50)" json:"target_version"`                       // Target version for cluster auto-update
+	ClusterDomain        string `gorm:"type:varchar(255);default:'gbnt.local'" json:"cluster_domain"` // Base internal DNS domain (default: "gbnt.local")
+	ModuleSecretsEnabled bool   `gorm:"default:false" json:"module_secrets_enabled"`                  // Optional module: vault-secrets (OpenBao)
+	ModuleHAEnabled      bool   `gorm:"default:false" json:"module_ha_enabled"`                       // Optional module: The Senate (Embedded Raft HA)
+	VaultRootTokenEnc    string `gorm:"type:text" json:"-"`                                           // AES-256-GCM encrypted OpenBao root token
 }
 
 // PraetorianSecret stores AES-256-GCM encrypted secrets managed by The Praetorian Guard (synced to OpenBao KV v2).
@@ -183,6 +183,30 @@ type HealthcheckConfig struct {
 	Disable     bool     `json:"disable,omitempty"`
 }
 
+// ContainerOptions are the Compose service keys that only change how the
+// container is run. A nil value means the service sets none of them.
+type ContainerOptions struct {
+	Entrypoint         []string `json:"entrypoint,omitempty"`      // list form, used as is
+	EntrypointLine     string   `json:"entrypoint_line,omitempty"` // string form, split like command
+	ResetEntrypoint    bool     `json:"reset_entrypoint,omitempty"`
+	User               string   `json:"user,omitempty"`
+	WorkingDir         string   `json:"working_dir,omitempty"`
+	Hostname           string   `json:"hostname,omitempty"`
+	CapDrop            []string `json:"cap_drop,omitempty"`
+	NoNewPrivileges    bool     `json:"no_new_privileges,omitempty"`
+	ExtraHosts         []string `json:"extra_hosts,omitempty"` // "host:ip"
+	Tmpfs              []string `json:"tmpfs,omitempty"`
+	ShmSize            string   `json:"shm_size,omitempty"`
+	Init               bool     `json:"init,omitempty"`
+	ReadOnly           bool     `json:"read_only,omitempty"`
+	Tty                bool     `json:"tty,omitempty"`
+	StdinOpen          bool     `json:"stdin_open,omitempty"`
+	StopSignal         string   `json:"stop_signal,omitempty"`
+	StopTimeoutSeconds *int     `json:"stop_timeout_seconds,omitempty"`
+	Ulimits            []string `json:"ulimits,omitempty"` // "name=soft:hard"
+	Sysctls            []string `json:"sysctls,omitempty"` // "key=value"
+}
+
 // Service represents a specific service defined inside a Stack.
 type Service struct {
 	ID                 string             `gorm:"primaryKey;type:varchar(255)" json:"id"`
@@ -194,26 +218,28 @@ type Service struct {
 	UnikernelConfig    *UnikernelConfig   `gorm:"-" json:"unikernel_config,omitempty"`
 	HealthcheckRaw     []byte             `gorm:"type:text" json:"-"`
 	Healthcheck        *HealthcheckConfig `gorm:"-" json:"healthcheck,omitempty"`
-	DesiredReplicas    int              `json:"desired_replicas"`
-	ConstraintsRaw     []byte           `gorm:"type:json" json:"-"`
-	Constraints        []string         `gorm:"-" json:"constraints"`
-	PortsRaw           []byte           `gorm:"type:json" json:"-"`
-	Ports              []string         `gorm:"-" json:"ports"` // e.g. ["8080:80", "443:443"]
-	EnvRaw             []byte           `gorm:"type:json" json:"-"`
-	Env                []string         `gorm:"-" json:"env"` // e.g. ["FOO=bar"]
-	VolumesRaw         []byte           `gorm:"type:json" json:"-"`
-	Volumes            []string         `gorm:"-" json:"volumes"` // e.g. ["/host:/container"]
-	DNSRaw             []byte           `gorm:"type:json" json:"-"`
-	DNS                []string         `gorm:"-" json:"dns"` // e.g. ["192.168.252.39"]
-	DnsSearchRaw       []byte           `gorm:"type:json" json:"-"`
-	DnsSearch          []string         `gorm:"-" json:"dns_search"` // e.g. ["gbnt.local", "gbnt"]
-	Command            string           `gorm:"type:text" json:"command"`
-	CpuLimit           string           `gorm:"type:varchar(50)" json:"cpu_limit"`
-	MemoryLimit        string           `gorm:"type:varchar(50)" json:"memory_limit"`
-	CpuReservation     string           `gorm:"type:varchar(50)" json:"cpu_reservation"`
-	MemoryReservation  string           `gorm:"type:varchar(50)" json:"memory_reservation"`
-	CreatedAt          time.Time        `json:"created_at"`
-	UpdatedAt          time.Time        `json:"updated_at"`
+	OptionsRaw         []byte             `gorm:"type:text" json:"-"`
+	Options            *ContainerOptions  `gorm:"-" json:"options,omitempty"`
+	DesiredReplicas    int                `json:"desired_replicas"`
+	ConstraintsRaw     []byte             `gorm:"type:json" json:"-"`
+	Constraints        []string           `gorm:"-" json:"constraints"`
+	PortsRaw           []byte             `gorm:"type:json" json:"-"`
+	Ports              []string           `gorm:"-" json:"ports"` // e.g. ["8080:80", "443:443"]
+	EnvRaw             []byte             `gorm:"type:json" json:"-"`
+	Env                []string           `gorm:"-" json:"env"` // e.g. ["FOO=bar"]
+	VolumesRaw         []byte             `gorm:"type:json" json:"-"`
+	Volumes            []string           `gorm:"-" json:"volumes"` // e.g. ["/host:/container"]
+	DNSRaw             []byte             `gorm:"type:json" json:"-"`
+	DNS                []string           `gorm:"-" json:"dns"` // e.g. ["192.168.252.39"]
+	DnsSearchRaw       []byte             `gorm:"type:json" json:"-"`
+	DnsSearch          []string           `gorm:"-" json:"dns_search"` // e.g. ["gbnt.local", "gbnt"]
+	Command            string             `gorm:"type:text" json:"command"`
+	CpuLimit           string             `gorm:"type:varchar(50)" json:"cpu_limit"`
+	MemoryLimit        string             `gorm:"type:varchar(50)" json:"memory_limit"`
+	CpuReservation     string             `gorm:"type:varchar(50)" json:"cpu_reservation"`
+	MemoryReservation  string             `gorm:"type:varchar(50)" json:"memory_reservation"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
 }
 
 // SLONotificationConfig stores alert delivery channels (Email/SMTP, Webhook) for SLO failures.
@@ -250,8 +276,8 @@ type Task struct {
 	Runtime           string    `gorm:"type:varchar(32);default:'docker'" json:"runtime"`
 	Status            string    `gorm:"type:varchar(50);not null" json:"status"` // "pending", "running", "dead"
 	Revision          int       `gorm:"default:0" json:"revision"`
-	Slot              string    `gorm:"type:varchar(16)" json:"slot"`                               // "blue", "green", ""
-	TrafficState      string    `gorm:"type:varchar(24);default:'serving'" json:"traffic_state"`    // "serving", "verifying", "preview", "draining", "standby"
+	Slot              string    `gorm:"type:varchar(16)" json:"slot"`                            // "blue", "green", ""
+	TrafficState      string    `gorm:"type:varchar(24);default:'serving'" json:"traffic_state"` // "serving", "verifying", "preview", "draining", "standby"
 	ContainerIP       string    `gorm:"type:varchar(50)" json:"container_ip"`
 	ContainerName     string    `gorm:"type:varchar(255)" json:"container_name"`
 	CpuLimit          string    `gorm:"type:varchar(50)" json:"cpu_limit"`
@@ -318,6 +344,11 @@ func (s *Service) BeforeSave(_ *gorm.DB) (err error) {
 	} else {
 		s.HealthcheckRaw = nil
 	}
+	if s.Options != nil {
+		s.OptionsRaw = marshalField(s.Options, []byte("{}"))
+	} else {
+		s.OptionsRaw = nil
+	}
 	return nil
 }
 
@@ -346,6 +377,12 @@ func (s *Service) AfterFind(_ *gorm.DB) (err error) {
 		var hc HealthcheckConfig
 		if err := json.Unmarshal(s.HealthcheckRaw, &hc); err == nil {
 			s.Healthcheck = &hc
+		}
+	}
+	if len(s.OptionsRaw) > 0 {
+		var opts ContainerOptions
+		if err := json.Unmarshal(s.OptionsRaw, &opts); err == nil {
+			s.Options = &opts
 		}
 	}
 	if s.Constraints == nil {
@@ -773,7 +810,7 @@ type StackRevision struct {
 	Strategy        string              `gorm:"type:varchar(32)" json:"strategy"`
 	Slot            string              `gorm:"type:varchar(16)" json:"slot"`
 	Status          string              `gorm:"type:varchar(32);default:'active'" json:"status"` // active, superseded, standby, failed, rolled_back
-	TriggerSource   string              `gorm:"type:varchar(32)" json:"trigger_source"`         // deploy, redeploy, rollback, rollforward, git-sync, image-update, compose-git
+	TriggerSource   string              `gorm:"type:varchar(32)" json:"trigger_source"`          // deploy, redeploy, rollback, rollforward, git-sync, image-update, compose-git
 	Actor           string              `gorm:"type:varchar(128)" json:"actor"`
 	ChangeNote      string              `gorm:"type:text" json:"change_note"`
 	CreatedAt       time.Time           `json:"created_at"`

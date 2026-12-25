@@ -350,6 +350,7 @@ var legionJoinCmd = &cobra.Command{
 					Constraints     []string              `json:"constraints"`
 					UnikernelConfig *db.UnikernelConfig   `json:"unikernel_config"`
 					Healthcheck     *db.HealthcheckConfig `json:"healthcheck"`
+					Options         *db.ContainerOptions  `json:"options"`
 				} `json:"tasks"`
 			}
 
@@ -557,6 +558,7 @@ var legionJoinCmd = &cobra.Command{
 							Revision:        t.Task.Revision,
 							IsolateDNS:      t.Task.TrafficState == db.TrafficVerifying || t.Task.TrafficState == db.TrafficPreview,
 							Healthcheck:     t.Healthcheck,
+							Options:         t.Options,
 						}
 
 						fmt.Printf("Starting container for task %s...\n", t.Task.ID)
