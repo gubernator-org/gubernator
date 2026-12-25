@@ -52,7 +52,7 @@ func Init(dbPath string) error {
 		&CustomDNSRecord{}, &SLONotificationConfig{}, &LDAPConfig{}, &OIDCConfig{}, &LocalUser{}, &AuditLog{},
 		&StorageVolume{}, &Backup{}, &BackupSchedule{}, &StoragePool{}, &StorageMount{}, &ManagedGlusterVolume{},
 		&SecurityPolicy{}, &TrustedSigningKey{}, &ImageScan{}, &ImageVulnerability{}, &ImageSBOM{}, &SecurityConfig{},
-		&ManagedWAFConfig{}, &ManagedRouteWAF{}, &WAFSecurityEvent{},
+		&ManagedWAFConfig{}, &ManagedRouteWAF{}, &WAFSecurityEvent{}, &DataPlacement{},
 	)
 	if err != nil {
 		return fmt.Errorf("migrate database: %w", err)

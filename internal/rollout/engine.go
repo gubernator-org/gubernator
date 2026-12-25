@@ -315,7 +315,8 @@ func executeBlueGreen(
 		updatedServices = append(updatedServices, svc)
 
 		targetNode := req.TargetNode
-		if targetNode == "" || targetNode == "auto" {
+		userChoseNode := targetNode != "" && targetNode != "auto"
+		if !userChoseNode {
 			if stack.NodeID != "" && stack.NodeID != "multi-host" {
 				targetNode = stack.NodeID
 			} else {
@@ -327,7 +328,11 @@ func executeBlueGreen(
 			if ScheduleTaskFn == nil {
 				continue
 			}
-			t := ScheduleTaskFn(&svc, targetNode, targetSlot, revNum, db.TrafficVerifying, volOverrides)
+			target := targetNode
+			if !userChoseNode {
+				target = storage.PlacementTarget(&svc, targetSlot, target)
+			}
+			t := ScheduleTaskFn(&svc, target, targetSlot, revNum, db.TrafficVerifying, volOverrides)
 			if t == nil || t.NodeID == "none" {
 				cleanupFailedTasks(newTasks)
 				_, _ = RecordRevision(stack, composeRaw, imageDigests, gitSnapshots, RevisionOptions{
@@ -642,7 +647,8 @@ func executeRolling(
 				if ScheduleTaskFn == nil {
 					continue
 				}
-				t := ScheduleTaskFn(&svc, targetNode, targetSlot, revNum, db.TrafficVerifying, volOverrides)
+				target := storage.PlacementTarget(&svc, targetSlot, targetNode)
+				t := ScheduleTaskFn(&svc, target, targetSlot, revNum, db.TrafficVerifying, volOverrides)
 				if t == nil || t.NodeID == "none" {
 					cleanupFailedTasks(waveTasks)
 					if policy.FailureAction == "pause" {

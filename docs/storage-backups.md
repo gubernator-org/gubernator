@@ -171,6 +171,40 @@ gbnt backup schedule ls
 
 ---
 
+## Storage affinity
+
+Named volumes and bind mounts live on one host. Storage affinity makes the scheduler remember which node that is, so a replaced or redeployed container goes back to its data instead of starting with an empty volume. Set it per service with the `gbnt.storage.affinity` label:
+
+| Mode | Behaviour |
+| :--- | :--- |
+| `preferred` (default) | Use the node that holds the data. If it is not usable, place the replica elsewhere (with empty volumes) and log a warning. |
+| `required` | Use the node that holds the data. If it is not usable, the replica waits (`waiting for node <name> (<status>), which holds the data of: <volumes>`) and starts when the node is back. A deploy that cannot reach the data fails before touching the running stack. |
+| `none` | Ignore volumes. |
+
+A value other than these three is treated as `required`, so a typo cannot start a database on an empty volume.
+
+```yaml
+services:
+  postgres:
+    image: postgres:16
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    labels:
+      gbnt.storage.affinity: required
+volumes:
+  pgdata:
+```
+
+**What counts as local data:** named volumes and bind mounts. Not counted: read-only mounts, anonymous volumes, system paths (`/var/run`, `/run`, `/proc`, `/sys`, `/dev`, `/etc`, `/tmp`, `/usr`, `/lib`), Git-synced paths, and paths on shared storage (a mounted NFS, CIFS, GlusterFS, Ceph, FUSE or rclone mount for all nodes, or a managed GlusterFS volume). Services without such volumes are not affected.
+
+**How it is remembered:** the watchdog records the node of each running replica, so a newly deployed service is tracked from its next cycle. Only the most recent nodes count, one per desired replica. The record survives `stack rm`, as the volumes do. If the node is removed from the cluster, `preferred` forgets it, while `required` keeps waiting until you choose a node. Replicas beyond the ones that have data (scale-up) are placed as usual.
+
+**Moving the data on purpose:** copy or restore the volume on the new node, then deploy or migrate the stack choosing that node explicitly. An explicit target always wins, and the new node is remembered once the service runs there. To drop affinity altogether, set the label to `none`.
+
+**Databases and zero-downtime deploys:** during a blue-green or rolling update the old and the new version run at the same time, now both next to the data. Most databases must not share a volume like that. Use `gbnt.deploy.strategy: recreate` for their stack.
+
+---
+
 ## 📡 REST API Reference
 
 | Endpoint | Method | Role | Description |

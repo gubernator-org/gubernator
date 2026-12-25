@@ -24,6 +24,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/monitor"
 	"github.com/gubernator-org/gubernator/internal/rollout"
 	"github.com/gubernator-org/gubernator/internal/slo"
+	"github.com/gubernator-org/gubernator/internal/storage"
 	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
@@ -1068,6 +1069,16 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 	var selectedNode *db.Node
 	var stackNodeID string
 
+	// Fail before anything is torn down if a required service cannot reach its data.
+	userChoseNode := isUserChosenNode(targetNode)
+	dataNodeID := ""
+	if !userChoseNode {
+		var err error
+		if dataNodeID, err = storage.StackDataNode(stackName, affinityServices(&compose), nodeFitsService); err != nil {
+			return nil, nil, fmt.Errorf("stack scheduling failed: %w", err)
+		}
+	}
+
 	if multiHost {
 		stackNodeID = MultiHostNodeID
 		slog.Info("scheduling stack in multi-host distributed mode", "stack", stackName, "runtime", stackRuntime)
@@ -1094,6 +1105,9 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 		if hasExisting && (targetNode == "" || targetNode == "auto") {
 			selectedNode = stickyNodeForStack(&existingStack, allStackConstraints)
 		}
+		if selectedNode == nil && dataNodeID != "" {
+			selectedNode = stickyNodeForStack(&db.Stack{Name: stackName, NodeID: dataNodeID}, allStackConstraints)
+		}
 		if selectedNode == nil {
 			var err error
 			selectedNode, err = SelectOptimalNodeForStack(allStackConstraints, targetNode)
@@ -1113,7 +1127,7 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			}
 		} else {
 			stackNodeID = selectedNode.ID
-			slog.Info("scheduled stack atomically to sticky host", "stack", stackName, "runtime", stackRuntime, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
+			slog.Info("scheduled stack atomically to its current or data host", "stack", stackName, "runtime", stackRuntime, "node_id", selectedNode.ID, "node_ip", selectedNode.IP, "role", selectedNode.Role)
 		}
 	}
 
@@ -1327,6 +1341,10 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 				}
 			}
 
+			if !userChoseNode {
+				serviceTargetNode = storage.PlacementTarget(service, "", serviceTargetNode)
+			}
+
 			if len(gitVolOverrides) > 0 {
 				for r := 0; r < replicas; r++ {
 					ScheduleRolloutTask(service, serviceTargetNode, "blue", initialRevNum, db.TrafficServing, gitVolOverrides)
@@ -1339,6 +1357,9 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 			tn := ""
 			if selectedNode != nil {
 				tn = selectedNode.ID
+			}
+			if !userChoseNode {
+				tn = storage.PlacementTarget(service, "", tn)
 			}
 			if len(gitVolOverrides) > 0 {
 				for r := 0; r < replicas; r++ {
@@ -1388,6 +1409,44 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 	}
 
 	return &stack, conflicts, nil
+}
+
+// isUserChosenNode reports whether a deploy target names a node, as opposed to
+// leaving the choice to the scheduler.
+func isUserChosenNode(target string) bool {
+	switch strings.ToLower(target) {
+	case "", "auto", MultiHostNodeID, "spread":
+		return false
+	}
+	return true
+}
+
+// affinityServices returns the parts of each compose service that storage affinity reads.
+func affinityServices(compose *ComposeFile) []db.Service {
+	services := make([]db.Service, 0, len(compose.Services))
+	for name, def := range compose.Services {
+		constraints := append([]string{}, def.Deploy.Placement.Constraints...)
+		for _, labels := range []LabelsMap{def.Labels, def.Deploy.Labels} {
+			for k, v := range labels {
+				constraints = append(constraints, fmt.Sprintf("%s=%s", k, v))
+			}
+		}
+		replicas := def.Deploy.Replicas
+		if replicas == 0 {
+			replicas, _ = strconv.Atoi(strings.TrimSpace(def.Labels["gbnt.replicas"]))
+		}
+		services = append(services, db.Service{Name: name, Volumes: def.Volumes, Constraints: constraints, DesiredReplicas: replicas})
+	}
+	return services
+}
+
+func nodeFitsService(node db.Node, service db.Service) bool {
+	for _, c := range service.Constraints {
+		if matched, isNodeConstraint := matchSingleNodeConstraint(&node, c); isNodeConstraint && !matched {
+			return false
+		}
+	}
+	return true
 }
 
 // stopTaskOnNode is a seam so tests can observe container/unikernel teardown without Docker/Kraft.
@@ -1698,7 +1757,11 @@ func MigrateStack(stackID string, targetNodeID string) (*db.Stack, error) {
 	db.DB.Where("stack_id = ?", stack.ID).Find(&services)
 	for _, svc := range services {
 		db.DB.Where("service_id = ?", svc.ID).Delete(&db.Task{})
-		ScheduleService(&svc, targetNode.ID)
+		target := targetNode.ID
+		if !isUserChosenNode(targetNodeID) {
+			target = storage.PlacementTarget(&svc, "", target)
+		}
+		ScheduleService(&svc, target)
 	}
 
 	// 4. Regenerate DNS & Caddy routes
@@ -1765,6 +1828,7 @@ func ScheduleRolloutTask(service *db.Service, targetNode string, slot string, re
 
 func scheduleTaskInternal(service *db.Service, targetNode string, spread bool, assignedNodeIDs map[string]int, slot string, revision int, trafficState string, volOverrides map[string]string) *db.Task {
 	var selectedNode *db.Node
+	var dataWait string // why a required service cannot start yet
 
 	if targetNode != "" && targetNode != "auto" {
 		var n db.Node
@@ -1849,7 +1913,17 @@ func scheduleTaskInternal(service *db.Service, targetNode string, spread bool, a
 			})
 		}
 
-		if len(candidates) > 0 {
+		eligible := make([]db.Node, 0, len(candidates))
+		for _, c := range candidates {
+			eligible = append(eligible, c.node)
+		}
+		dataNode, wait := storage.Place(service, slot, eligible)
+
+		if dataNode != nil {
+			selectedNode = dataNode
+		} else if wait != "" {
+			dataWait = wait
+		} else if len(candidates) > 0 {
 			sort.SliceStable(candidates, func(a, b int) bool {
 				// 0. If unikernel service, prefer nodes explicitly advertising unikernel capability
 				if service.Runtime == db.RuntimeUnikernel {
@@ -1910,7 +1984,11 @@ func scheduleTaskInternal(service *db.Service, targetNode string, spread bool, a
 		return &task
 	}
 
-	slog.Warn("could not find suitable node for service", "service", service.Name, "constraints", service.Constraints)
+	reason := dataWait
+	if reason == "" {
+		reason = "No suitable node found for placement constraints"
+	}
+	slog.Warn("could not find suitable node for service", "service", service.Name, "constraints", service.Constraints, "reason", reason)
 	task := db.Task{
 		ID:                uuid.New().String(),
 		ServiceID:         service.ID,
@@ -1921,7 +1999,7 @@ func scheduleTaskInternal(service *db.Service, targetNode string, spread bool, a
 		MemoryLimit:       service.MemoryLimit,
 		CpuReservation:    service.CpuReservation,
 		MemoryReservation: service.MemoryReservation,
-		Error:             "No suitable node found for placement constraints",
+		Error:             reason,
 	}
 	db.DB.Create(&task)
 	return &task
