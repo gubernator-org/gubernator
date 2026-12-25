@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/db"
@@ -47,30 +49,89 @@ func ServiceTasksHandler(c *gin.Context) {
 
 // ServiceRmHandler Remove Service.
 // @Summary Remove Service
-// @Description Delete a service and its tasks
+// @Description Stop the containers of a service and delete it with its tasks
 // @Tags services
 // @Produce json
 // @Param id path string true "Service ID"
 // @Success 200 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Failure 500 {object} map[string]string
 // @Router /v1/service/{id} [delete]
 func ServiceRmHandler(c *gin.Context) {
 	id := c.Param("id")
 
-	// Delete tasks
-	db.DB.Where("service_id = ?", id).Delete(&db.Task{})
-
-	// Delete service
-	if res := db.DB.Where("id = ?", id).Delete(&db.Service{}); res.Error != nil || res.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Service not found"})
+	var svc db.Service
+	if err := db.DB.First(&svc, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Service not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch service"})
 		return
 	}
 
-	go func() {
-		aqueducts.GenerateHostsFile()
-		aqueducts.GenerateCaddyfile()
-	}()
+	var tasks []db.Task
+	if err := db.DB.Where("service_id = ?", id).Find(&tasks).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tasks"})
+		return
+	}
+	stopped := make(map[string]bool, len(tasks))
+	stopServiceTasks(tasks, stopped)
+
+	lateTasks, err := deleteService(id)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Service not found"})
+			return
+		}
+		slog.Error("failed to delete service", "service", svc.Name, "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete service"})
+		return
+	}
+	// Replicas the watchdog added while the others were stopping.
+	stopServiceTasks(lateTasks, stopped)
+
+	aqueducts.GenerateAllAsync()
 
 	c.JSON(http.StatusOK, gin.H{"message": "Service removed"})
+}
+
+// stopServiceTasks stops the tasks not yet in stopped. Like stack removal it is
+// best effort, so an unreachable node does not make a service impossible to remove.
+func stopServiceTasks(tasks []db.Task, stopped map[string]bool) {
+	for _, task := range tasks {
+		if stopped[task.ID] {
+			continue
+		}
+		stopped[task.ID] = true
+		if err := stopTaskOnNode(task); err != nil {
+			slog.Warn("failed to stop task of removed service", "task", task.ID, "node", task.NodeID, "err", err)
+		}
+	}
+}
+
+// deleteService deletes a service and its task rows, returning the deleted tasks.
+func deleteService(id string) ([]db.Task, error) {
+	// Wait out a reconcile pass that may still be scheduling from a stale service list.
+	reconcileMu.Lock()
+	defer reconcileMu.Unlock()
+
+	var tasks []db.Task
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		// Write first so the deferred transaction takes the write lock up front.
+		res := tx.Where("id = ?", id).Delete(&db.Service{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Where("service_id = ?", id).Find(&tasks).Error; err != nil {
+			return err
+		}
+		return tx.Where("service_id = ?", id).Delete(&db.Task{}).Error
+	})
+	return tasks, err
 }
 
 type ScaleRequest struct {
