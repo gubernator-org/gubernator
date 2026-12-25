@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gubernator-org/gubernator/internal/coredns"
 	"github.com/gubernator-org/gubernator/internal/db"
@@ -26,20 +27,20 @@ func init() {
 type ContainerConfig struct {
 	TaskID            string
 	Image             string
-	Ports             []string // ["8080:80", "443:443"]
-	Env               []string // ["FOO=bar", "BAR=baz"]
-	Volumes           []string // ["/host:/container", "namedvol:/data"]
-	DNS               []string // ["192.168.252.39", "8.8.8.8"]
-	DnsSearch         []string // ["gbnt.local", "gbnt"]
-	Command           string   // optional override command
-	Restart           string   // restart policy e.g. "unless-stopped", "always", "on-failure"
-	CpuLimit          string   // e.g. "1.5"
-	MemoryLimit       string   // e.g. "512M", "2G"
-	MemoryReservation string   // e.g. "128M"
-	ServiceName       string            // sanitized service name for gbnt-net DNS aliases (e.g. "db")
-	StackName         string            // sanitized stack name for gbnt-net DNS aliases (e.g. "wordpress-demo")
-	Slot              string            // optional deployment slot ("blue" / "green")
-	Revision          int               // optional stack revision number
+	Ports             []string              // ["8080:80", "443:443"]
+	Env               []string              // ["FOO=bar", "BAR=baz"]
+	Volumes           []string              // ["/host:/container", "namedvol:/data"]
+	DNS               []string              // ["192.168.252.39", "8.8.8.8"]
+	DnsSearch         []string              // ["gbnt.local", "gbnt"]
+	Command           string                // optional override command
+	Restart           string                // restart policy e.g. "unless-stopped", "always", "on-failure"
+	CpuLimit          string                // e.g. "1.5"
+	MemoryLimit       string                // e.g. "512M", "2G"
+	MemoryReservation string                // e.g. "128M"
+	ServiceName       string                // sanitized service name for gbnt-net DNS aliases (e.g. "db")
+	StackName         string                // sanitized stack name for gbnt-net DNS aliases (e.g. "wordpress-demo")
+	Slot              string                // optional deployment slot ("blue" / "green")
+	Revision          int                   // optional stack revision number
 	IsolateDNS        bool                  // when true, register only slot-scoped DNS aliases (prevents traffic leak during verifying/preview)
 	VolumeOverrides   map[string]string     // optional hostPath -> immutable releaseDir overrides for Git release-dir mounts
 	Healthcheck       *db.HealthcheckConfig // optional standard Docker Compose healthcheck
@@ -66,16 +67,8 @@ func HealthcheckArgs(hc *db.HealthcheckConfig) []string {
 		}
 	case "CMD":
 		if len(hc.Test) > 1 {
-			quoted := make([]string, 0, len(hc.Test)-1)
-			for _, tok := range hc.Test[1:] {
-				if strings.ContainsAny(tok, " \t\n\"'") {
-					escaped := strings.ReplaceAll(tok, "'", "'\\''")
-					quoted = append(quoted, "'"+escaped+"'")
-				} else {
-					quoted = append(quoted, tok)
-				}
-			}
-			healthCmd = strings.Join(quoted, " ")
+			// --health-cmd is run by a shell, so the exec form has to be quoted.
+			healthCmd = JoinCommand(hc.Test[1:])
 		}
 	default:
 		healthCmd = strings.Join(hc.Test, " ")
@@ -308,8 +301,25 @@ func StopContainer(containerName string) error {
 	return nil
 }
 
-// SplitCommand splits a command string into arguments (like a shell would),
-// respecting single and double quotes.
+// JoinCommand renders an argv as a single string that SplitCommand, or a POSIX
+// shell, turns back into the same arguments. Only tokens that need it are quoted.
+func JoinCommand(argv []string) string {
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		if arg == "" || strings.IndexFunc(arg, needsQuoting) >= 0 {
+			arg = shellSingleQuote(arg)
+		}
+		quoted[i] = arg
+	}
+	return strings.Join(quoted, " ")
+}
+
+func needsQuoting(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_-./:=,@%+", r)
+}
+
+// SplitCommand splits a command string into arguments following POSIX shell
+// quoting rules. No expansion of any kind is performed.
 func SplitCommand(cmd string) []string {
 	return splitCommand(cmd)
 }
@@ -317,45 +327,55 @@ func SplitCommand(cmd string) []string {
 func splitCommand(cmd string) []string {
 	var args []string
 	var current strings.Builder
-	inDoubleQuotes := false
-	inSingleQuotes := false
-	escaped := false
+	var quote byte // the open quote character, or 0
+	inArg := false // tracks '' and "", which are arguments although empty
 
+	// Iterate bytes: all syntax is ASCII, so multi-byte runes pass through intact.
 	for i := 0; i < len(cmd); i++ {
-		r := rune(cmd[i])
-		if escaped {
-			current.WriteRune(r)
-			escaped = false
-			continue
-		}
-
-		if r == '\\' {
-			escaped = true
-			continue
-		}
-
-		if r == '"' && !inSingleQuotes {
-			inDoubleQuotes = !inDoubleQuotes
-			continue
-		}
-
-		if r == '\'' && !inDoubleQuotes {
-			inSingleQuotes = !inSingleQuotes
-			continue
-		}
-
-		if (r == ' ' || r == '\t') && !inDoubleQuotes && !inSingleQuotes {
-			if current.Len() > 0 {
+		c := cmd[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				current.WriteByte(c)
+			}
+		case c == '\\':
+			if i+1 >= len(cmd) {
+				continue
+			}
+			next := cmd[i+1]
+			if quote == '"' && !strings.ContainsRune("$`\"\\\n", rune(next)) {
+				current.WriteByte(c)
+				continue
+			}
+			i++
+			if next != '\n' { // backslash-newline is a line continuation
+				current.WriteByte(next)
+				inArg = true
+			}
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			} else {
+				current.WriteByte(c)
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			inArg = true
+		case c == ' ' || c == '\t' || c == '\n':
+			if inArg {
 				args = append(args, current.String())
 				current.Reset()
+				inArg = false
 			}
-			continue
+		default:
+			current.WriteByte(c)
+			inArg = true
 		}
-
-		current.WriteRune(r)
 	}
 
-	if current.Len() > 0 {
+	if inArg {
 		args = append(args, current.String())
 	}
 

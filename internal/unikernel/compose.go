@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/docker"
 )
 
 // NormalizeRuntime normalizes user/compose runtime aliases to one of the
@@ -217,7 +218,7 @@ func parseUnikernelConfig(kv map[string]string, cpuLimit, memoryLimit, command s
 	if v := kv["gbnt.unikernel.args"]; v != "" {
 		cfg.Args = strings.Fields(v)
 	} else if strings.TrimSpace(command) != "" {
-		cfg.Args = strings.Fields(command)
+		cfg.Args = docker.SplitCommand(command)
 	}
 
 	return cfg

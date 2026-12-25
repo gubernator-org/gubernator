@@ -122,7 +122,7 @@ func (c *commandVal) UnmarshalYAML(value *yaml.Node) error {
 		if err := value.Decode(&list); err != nil {
 			return err
 		}
-		*c = commandVal(strings.Join(list, " "))
+		*c = commandVal(docker.JoinCommand(list))
 		return nil
 	}
 	return nil
@@ -2891,14 +2891,14 @@ func redeployStackHandler(c *gin.Context) {
 		}
 		logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", res.Message)
 		c.JSON(http.StatusOK, gin.H{
-			"status":           res.RolloutStatus,
-			"stack_id":         id,
-			"revision_number":  res.RevisionNumber,
-			"strategy":         res.Strategy,
-			"active_slot":      res.ActiveSlot,
-			"preview_host":     res.PreviewHost,
-			"warning":          res.Warning,
-			"message":          res.Message,
+			"status":          res.RolloutStatus,
+			"stack_id":        id,
+			"revision_number": res.RevisionNumber,
+			"strategy":        res.Strategy,
+			"active_slot":     res.ActiveSlot,
+			"preview_host":    res.PreviewHost,
+			"warning":         res.Warning,
+			"message":         res.Message,
 		})
 		return
 	}

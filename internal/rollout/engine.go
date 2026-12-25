@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/storage"
 )
@@ -110,32 +111,32 @@ func ClearTaskVolumeOverrides(taskID string) {
 
 // RolloutRequest configures a rollout/rollback/rollforward execution.
 type RolloutRequest struct {
-	StackIDOrName  string
-	ComposeRaw     string
-	Strategy       string // optional override: "blue-green", "rolling", "recreate"
-	TriggerSource  string
-	Actor          string
-	ChangeNote     string
+	StackIDOrName   string
+	ComposeRaw      string
+	Strategy        string // optional override: "blue-green", "rolling", "recreate"
+	TriggerSource   string
+	Actor           string
+	ChangeNote      string
 	ParentRevision  int
 	RestoreRevision int // When > 0 (rollback/rollforward), activates this existing revision number instead of appending a new one
 	PinDigests      bool
-	PinnedGitSHAs  map[string]string
-	ImageDigests   map[string]string
-	TargetNode     string
+	PinnedGitSHAs   map[string]string
+	ImageDigests    map[string]string
+	TargetNode      string
 }
 
 // RolloutResult summarizes the outcome of a rollout or rollback/rollforward.
 type RolloutResult struct {
-	StackID        string       `json:"stack_id"`
-	StackName      string       `json:"stack_name"`
-	RevisionNumber int          `json:"revision_number"`
-	Strategy       string       `json:"strategy"`
-	ActiveSlot     string       `json:"active_slot,omitempty"`
-	RolloutStatus  string       `json:"rollout_status"`
-	PreviewHost    string       `json:"preview_host,omitempty"`
-	InstantSwitch  bool         `json:"instant_switch,omitempty"`
-	Warning        string       `json:"warning,omitempty"`
-	Message        string       `json:"message"`
+	StackID        string `json:"stack_id"`
+	StackName      string `json:"stack_name"`
+	RevisionNumber int    `json:"revision_number"`
+	Strategy       string `json:"strategy"`
+	ActiveSlot     string `json:"active_slot,omitempty"`
+	RolloutStatus  string `json:"rollout_status"`
+	PreviewHost    string `json:"preview_host,omitempty"`
+	InstantSwitch  bool   `json:"instant_switch,omitempty"`
+	Warning        string `json:"warning,omitempty"`
+	Message        string `json:"message"`
 }
 
 func nextSlot(current string) string {
@@ -1320,7 +1321,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			for _, p := range c {
 				parts = append(parts, fmt.Sprintf("%v", p))
 			}
-			cmd = strings.Join(parts, " ")
+			cmd = docker.JoinCommand(parts)
 		}
 		cpuLim := s.Deploy.Resources.Limits.Cpus
 		if cpuLim == "" {

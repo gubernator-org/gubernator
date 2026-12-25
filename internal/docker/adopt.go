@@ -303,7 +303,7 @@ func readHostFileOnNode(node *db.Node, path string) ([]byte, error) {
 }
 
 func shellSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func parseDockerPSLabels(raw string) map[string]string {
@@ -726,7 +726,7 @@ func BuildComposeFromInspectEntries(
 			sameAsDefault := hasImgDef && stringSlicesEqual(e.Config.Cmd, imgDef.Config.Cmd)
 			if !sameAsDefault {
 				svc["command"] = e.Config.Cmd
-				cmdStr = strings.Join(e.Config.Cmd, " ")
+				cmdStr = JoinCommand(e.Config.Cmd)
 			}
 		}
 

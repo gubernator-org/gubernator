@@ -51,20 +51,20 @@ type StandardScore struct {
 
 // ComplianceOverview aggregates evaluation results across all active regulatory frameworks.
 type ComplianceOverview struct {
-	EvaluatedAt           time.Time        `json:"evaluated_at"`
-	TriggerSource         string           `json:"trigger_source"` // "SCHEDULER", "MANUAL", "MUTATION"
-	OverallScore          float64          `json:"overall_score"`  // Average score across active frameworks (0-100)
+	EvaluatedAt       time.Time        `json:"evaluated_at"`
+	TriggerSource     string           `json:"trigger_source"` // "SCHEDULER", "MANUAL", "MUTATION"
+	OverallScore      float64          `json:"overall_score"`  // Average score across active frameworks (0-100)
 	OverallStatus     string           `json:"overall_status"` // "EXEMPLARY", "COMPLIANT", "PARTIAL", "ACTION_REQUIRED"
 	Standards         []StandardScore  `json:"standards"`
-	ENS                   ENSSummary       `json:"ens"`
-	NIS2                  NIS2Summary      `json:"nis2"`
-	CIS                   CISDockerSummary `json:"cis"`
-	ISO27001              ISO27001Summary  `json:"iso27001"`
-	DORA                  DORASummary      `json:"dora"`
-	OWASP                 OWASPSummary     `json:"owasp"`
-	PCIDSS                *PCIDSSSummary   `json:"pcidss,omitempty"`
-	SOC2                  *SOC2Summary     `json:"soc2,omitempty"`
-	DegradedStandards     []string         `json:"degraded_standards,omitempty"`
+	ENS               ENSSummary       `json:"ens"`
+	NIS2              NIS2Summary      `json:"nis2"`
+	CIS               CISDockerSummary `json:"cis"`
+	ISO27001          ISO27001Summary  `json:"iso27001"`
+	DORA              DORASummary      `json:"dora"`
+	OWASP             OWASPSummary     `json:"owasp"`
+	PCIDSS            *PCIDSSSummary   `json:"pcidss,omitempty"`
+	SOC2              *SOC2Summary     `json:"soc2,omitempty"`
+	DegradedStandards []string         `json:"degraded_standards,omitempty"`
 }
 
 // GetLatestOverview returns the most recently cached ComplianceOverview, or computes a fresh one if nil.
@@ -273,14 +273,14 @@ func EvaluateAllCompliance(database *gorm.DB, triggerSource string) ComplianceOv
 		OverallScore:  overallScore,
 		OverallStatus: overallStatus,
 		Standards:     standards,
-		ENS:                   ens,
-		NIS2:                  nis2,
-		CIS:                   cis,
-		ISO27001:              iso,
-		DORA:                  dora,
-		OWASP:                 owasp,
-		PCIDSS:                pcidss,
-		SOC2:                  soc2,
+		ENS:           ens,
+		NIS2:          nis2,
+		CIS:           cis,
+		ISO27001:      iso,
+		DORA:          dora,
+		OWASP:         owasp,
+		PCIDSS:        pcidss,
+		SOC2:          soc2,
 	}
 
 	// Degradation analysis against previous evaluation
