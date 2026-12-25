@@ -57,7 +57,7 @@ func ResolveRemoteHead(repoURL, ref, authAlias string) (string, error) {
 	}
 	defer cleanup()
 
-	cmd := exec.Command("git", "ls-remote", repoURL, "refs/heads/"+ref, "refs/tags/"+ref, ref)
+	cmd := exec.Command("git", "ls-remote", repoURL, "refs/heads/"+ref, "refs/tags/"+ref, "refs/tags/"+ref+"^{}", ref, ref+"^{}")
 	cmd.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -69,14 +69,40 @@ func ResolveRemoteHead(repoURL, ref, authAlias string) (string, error) {
 		}
 		return "", fmt.Errorf("git ls-remote failed for %s (%s): %s", repoURL, ref, msg)
 	}
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) >= 1 && isHex(fields[0]) {
-			return fields[0], nil
-		}
+	if sha := matchRemoteRef(stdout.String(), ref); sha != "" {
+		return sha, nil
 	}
 	return "", fmt.Errorf("ref %q not found in %s", ref, repoURL)
+}
+
+// matchRemoteRef returns the commit that ref points to in `git ls-remote` output.
+// ls-remote matches patterns against the tail of each ref name, so asking for
+// "main" also lists "refs/heads/feature/main", and it sorts that one first. An
+// annotated tag is listed as the tag object plus a peeled "^{}" entry holding the
+// commit, which is what EnsureMirror records.
+func matchRemoteRef(lsRemoteOutput, ref string) string {
+	shaByName := make(map[string]string)
+	for _, line := range strings.Split(lsRemoteOutput, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && isHex(fields[0]) {
+			shaByName[fields[1]] = fields[0]
+		}
+	}
+	for _, name := range refCandidates(ref) {
+		for _, candidate := range []string{name + "^{}", name} {
+			if sha := shaByName[candidate]; sha != "" {
+				return sha
+			}
+		}
+	}
+	return ""
+}
+
+// refCandidates lists the full names a configured branch or tag may stand for, in
+// order of preference. ResolveRemoteHead and EnsureMirror must agree on it, or the
+// poller would see an update that a sync never applies.
+func refCandidates(ref string) []string {
+	return []string{"refs/heads/" + ref, "refs/tags/" + ref, ref}
 }
 
 func isHex(s string) bool {
@@ -130,7 +156,7 @@ func EnsureMirror(stackName, repoURL, branch, authAlias, pinnedSHA string) (mirr
 		}
 	} else {
 		_, _ = runGit(mirrorDir, "remote", "set-url", "origin", repoURL)
-		if _, err = runGit(mirrorDir, "fetch", "--prune", "--tags", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
+		if _, err = runGit(mirrorDir, "fetch", "--prune", "--force", "--tags", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
 			// Fallback fetch for file:// or shallow repos
 			if _, err2 := runGit(mirrorDir, "fetch", "origin"); err2 != nil {
 				return "", "", "", "", err
@@ -139,17 +165,28 @@ func EnsureMirror(stackName, repoURL, branch, authAlias, pinnedSHA string) (mirr
 	}
 
 	targetRef := branch
+	candidates := refCandidates(branch)
 	if pinnedSHA != "" {
 		targetRef = pinnedSHA
+		candidates = []string{pinnedSHA}
 	} else if targetRef == "" {
 		targetRef = "HEAD"
+		candidates = []string{"HEAD"}
+	}
+	resolveCommit := func() (sha string, rerr error) {
+		for _, name := range candidates {
+			if sha, rerr = runGit(mirrorDir, "rev-parse", "--verify", name+"^{commit}"); rerr == nil {
+				return sha, nil
+			}
+		}
+		return "", rerr
 	}
 
-	commitSHA, err = runGit(mirrorDir, "rev-parse", "--verify", targetRef+"^{commit}")
+	commitSHA, err = resolveCommit()
 	if err != nil {
 		// Try fetching the specific ref/SHA explicitly
 		_, _ = runGit(mirrorDir, "fetch", "origin", targetRef)
-		commitSHA, err = runGit(mirrorDir, "rev-parse", "--verify", targetRef+"^{commit}")
+		commitSHA, err = resolveCommit()
 		if err != nil {
 			return "", "", "", "", fmt.Errorf("resolve commit %q in %s: %w", targetRef, repoURL, err)
 		}
