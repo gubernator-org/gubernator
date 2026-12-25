@@ -1,0 +1,29 @@
+x-defaults: &defaults
+  init: true
+  dns: [192.168.1.53]
+services:
+  app:
+    <<: *defaults
+    image: alpine:3.20
+    entrypoint: [/bin/sh, -c]
+    command: ["echo hello && sleep 1"]
+    user: 1000
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    extra_hosts: ["registry:10.0.0.5"]
+    tmpfs: /run
+    stop_grace_period: 1m
+    ulimits: {nofile: {soft: 1024, hard: 2048}}
+    sysctls: {net.core.somaxconn: 512}
+    dns_search: gbnt.local
+    healthcheck:
+      test: curl -f http://localhost
+      interval: 10s
+      retries: 3
+    cpus: 0.5
+    mem_reservation: 64m
+    labels:
+      gbnt.resources.memory: 256m
+    deploy:
+      resources:
+        reservations: {cpus: "0.25"}

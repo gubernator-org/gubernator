@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestWorkerRunCommandWithoutOptionsIsUnchanged(t *testing.T) {
 func TestWorkerRunCommandQuotesOptions(t *testing.T) {
 	initReconcilerTestDB(t)
 	evil := `x'; touch /tmp/pwned; echo '$(id) --privileged`
-	svc := db.Service{ID: "s", Name: "web", Image: "img", Command: "serve", Options: &db.ContainerOptions{
+	svc := db.Service{ID: "s", Name: "web", Image: "img", Command: "serve", CpuLimit: evil, MemoryLimit: evil, MemoryReservation: evil, Options: &db.ContainerOptions{
 		Entrypoint: []string{evil, evil},
 		Sysctls:    []string{"net.x=" + evil},
 		Tmpfs:      []string{"/" + evil},
@@ -68,6 +69,11 @@ func TestWorkerRunCommandQuotesOptions(t *testing.T) {
 		t.Fatalf("shell: %v (%s)", err, run)
 	}
 	argv := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	for _, flag := range []string{"--cpus", "--memory", "--memory-reservation"} {
+		if i := slices.Index(argv, flag); i < 0 || argv[i+1] != evil {
+			t.Fatalf("%s is not passed literally: %q", flag, argv)
+		}
+	}
 	tail := argv[len(argv)-6:]
 	want := []string{"--entrypoint=" + evil, "--tmpfs=/" + evil, "--sysctl=net.x=" + evil, "img", evil, "serve"}
 	if !reflect.DeepEqual(tail, want) {
