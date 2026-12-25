@@ -2891,14 +2891,14 @@ func redeployStackHandler(c *gin.Context) {
 		}
 		logAudit(c, actor, "LOCAL", "STACK_REDEPLOY", "SUCCESS", res.Message)
 		c.JSON(http.StatusOK, gin.H{
-			"status":           res.RolloutStatus,
-			"stack_id":         id,
-			"revision_number":  res.RevisionNumber,
-			"strategy":         res.Strategy,
-			"active_slot":      res.ActiveSlot,
-			"preview_host":     res.PreviewHost,
-			"warning":          res.Warning,
-			"message":          res.Message,
+			"status":          res.RolloutStatus,
+			"stack_id":        id,
+			"revision_number": res.RevisionNumber,
+			"strategy":        res.Strategy,
+			"active_slot":     res.ActiveSlot,
+			"preview_host":    res.PreviewHost,
+			"warning":         res.Warning,
+			"message":         res.Message,
 		})
 		return
 	}
@@ -2996,6 +2996,8 @@ func redeployStackHandler(c *gin.Context) {
 		db.DB.Where("status IN ?", []string{"active", "ready"}).Find(&nodes)
 		if sn, _, serr := gitsync.SyncServiceGitVolumes(stack.Name, rollout.NextRevisionNumber(stack.Name), gitSpecs, nil, nodes); serr == nil {
 			gitSnaps = sn
+		} else {
+			slog.Error("git volume sync failed, deploying without updated content", "stack", stack.Name, "err", serr)
 		}
 	}
 	imgDigests := rollout.ResolveImageDigests(composeRaw, stack.NodeID)

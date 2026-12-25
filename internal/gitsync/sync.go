@@ -21,6 +21,10 @@ import (
 const defaultStorageRoot = "/var/contenedores"
 const maxRetainedReleases = 10
 
+// stagingPrefix names the temporary directory a commit is extracted into. A leftover
+// from an interrupted sync is not part of the commit, so the next sync removes it.
+const stagingPrefix = ".gbnt-sync-"
+
 func storageRoot() string {
 	if env := strings.TrimSpace(os.Getenv("GBNT_GIT_CACHE_DIR")); env != "" {
 		return env
@@ -169,20 +173,41 @@ func EnsureMirror(stackName, repoURL, branch, authAlias, pinnedSHA string) (mirr
 	return mirrorDir, commitSHA, commitMsg, author, nil
 }
 
-// ExportCommitArchive extracts a commit (and optional subpath) into destDir using git archive.
+// ExportCommitArchive makes destDir an exact copy of a commit (or of a subpath of it).
+//
+// The commit is extracted completely before destDir is touched, so a failed export
+// leaves the previous content in place. Directories that already exist are updated
+// rather than recreated: a running container's bind mount follows the inode, and
+// would be left looking at a deleted, empty directory.
 func ExportCommitArchive(mirrorDir, commitSHA, subpath, destDir string) error {
-	if err := os.RemoveAll(destDir); err != nil {
-		return fmt.Errorf("clean release dir: %w", err)
-	}
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return fmt.Errorf("create release dir: %w", err)
-	}
-
 	treeRef := commitSHA
 	if subpath != "" {
 		treeRef = fmt.Sprintf("%s:%s", commitSHA, strings.Trim(subpath, "/"))
 	}
 
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return fmt.Errorf("create release dir: %w", err)
+	}
+	// Staging lives inside destDir because destDir may itself be a mount point, and
+	// files can only be renamed within one filesystem.
+	staging, err := os.MkdirTemp(destDir, stagingPrefix)
+	if err != nil {
+		return fmt.Errorf("create staging dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+
+	if err := extractArchive(mirrorDir, treeRef, staging); err != nil {
+		return err
+	}
+	if err := mirrorTree(staging, destDir, filepath.Base(staging)); err != nil {
+		return fmt.Errorf("update %s: %w", destDir, err)
+	}
+	_ = os.Chmod(destDir, 0755)
+	return nil
+}
+
+// extractArchive runs `git archive treeRef | tar -x` into destDir, which must exist.
+func extractArchive(mirrorDir, treeRef, destDir string) error {
 	gitCmd := exec.Command("git", "archive", "--format=tar", treeRef)
 	gitCmd.Dir = mirrorDir
 	tarCmd := exec.Command("tar", "-C", destDir, "-xf", "-")
@@ -197,31 +222,92 @@ func ExportCommitArchive(mirrorDir, commitSHA, subpath, destDir string) error {
 	tarCmd.Stdin = pr
 	tarCmd.Stderr = &tarErr
 
-	if err := gitCmd.Start(); err != nil {
-		_ = pr.Close()
-		_ = pw.Close()
-		return err
+	gitStartErr := gitCmd.Start()
+	var tarStartErr error
+	if gitStartErr == nil {
+		tarStartErr = tarCmd.Start()
 	}
-	if err := tarCmd.Start(); err != nil {
-		_ = pr.Close()
-		_ = pw.Close()
-		_ = gitCmd.Wait()
-		return err
-	}
-
-	gWaitErr := gitCmd.Wait()
-	_ = pw.Close()
-	tWaitErr := tarCmd.Wait()
+	// The children hold their own copies. Keeping ours open would leave git blocked
+	// on a full pipe forever if tar exits early, for example on a full disk.
 	_ = pr.Close()
-
-	if gWaitErr != nil {
-		return fmt.Errorf("git archive %s: %s", treeRef, strings.TrimSpace(gitErr.String()))
+	_ = pw.Close()
+	if gitStartErr != nil {
+		return gitStartErr
 	}
-	if tWaitErr != nil {
-		return fmt.Errorf("tar extract: %s", strings.TrimSpace(tarErr.String()))
+	gitWaitErr := gitCmd.Wait()
+	if tarStartErr != nil {
+		return tarStartErr
+	}
+	tarWaitErr := tarCmd.Wait()
+
+	// When tar fails first, git only reports a broken pipe. Prefer the side that
+	// explained itself.
+	gitMsg := strings.TrimSpace(gitErr.String())
+	if gitWaitErr != nil && (gitMsg != "" || tarWaitErr == nil) {
+		if gitMsg == "" {
+			gitMsg = gitWaitErr.Error()
+		}
+		return fmt.Errorf("git archive %s: %s", treeRef, gitMsg)
+	}
+	if tarWaitErr != nil {
+		tarMsg := strings.TrimSpace(tarErr.String())
+		if tarMsg == "" {
+			tarMsg = tarWaitErr.Error()
+		}
+		return fmt.Errorf("tar extract: %s", tarMsg)
+	}
+	return nil
+}
+
+// mirrorTree moves the content of src into dst and removes whatever src does not
+// have, except the entry named keep. Directories present on both sides keep their
+// inode; files are replaced with an atomic rename.
+func mirrorTree(src, dst, keep string) error {
+	wanted, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	names := make(map[string]bool, len(wanted))
+	for _, entry := range wanted {
+		names[entry.Name()] = true
+		from, to := filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())
+
+		current, statErr := os.Lstat(to)
+		if statErr != nil && !os.IsNotExist(statErr) {
+			return statErr
+		}
+		if statErr == nil && current.IsDir() {
+			if entry.IsDir() {
+				if err := mirrorTree(from, to, ""); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := os.RemoveAll(to); err != nil {
+				return err
+			}
+		} else if statErr == nil && entry.IsDir() {
+			if err := os.Remove(to); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(from, to); err != nil {
+			return err
+		}
 	}
 
-	_ = os.Chmod(destDir, 0755)
+	existing, err := os.ReadDir(dst)
+	if err != nil {
+		return err
+	}
+	for _, entry := range existing {
+		if names[entry.Name()] || (keep != "" && entry.Name() == keep) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dst, entry.Name())); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -368,11 +454,29 @@ func isSharedStorageRoot() bool {
 	return glusterCount > 0
 }
 
+// remoteMirrorScript does on a worker what ExportCommitArchive does locally: it makes
+// the directory $1 an exact copy of the tar.gz on stdin without recreating existing
+// directories. It must not contain single quotes. Old symlinks always go, because cp
+// would otherwise write through them.
+const remoteMirrorScript = `set -e
+dst=$1
+mkdir -p "$dst"
+staging=$(mktemp -d "$dst/` + stagingPrefix + `XXXXXX")
+trap "rm -rf \"$staging\"" EXIT
+tar -C "$staging" -xzf -
+cd "$dst"
+find . -mindepth 1 -path "./${staging##*/}" -prune -o -print | while IFS= read -r path; do
+  new=$staging/$path
+  if [ -L "$path" ]; then rm -f "$path"
+  elif [ -d "$path" ]; then if [ -L "$new" ] || [ ! -d "$new" ]; then rm -rf "$path"; fi
+  elif [ -L "$new" ] || [ ! -f "$new" ]; then rm -f "$path"
+  fi
+done
+cp -af "$staging/." "$dst/"`
+
 func distributeDirToWorker(workerIP, dirPath string) error {
-	parent := filepath.Dir(dirPath)
-	base := filepath.Base(dirPath)
 	var tarBuf bytes.Buffer
-	tarCmd := exec.Command("tar", "-C", parent, "-czf", "-", base)
+	tarCmd := exec.Command("tar", "-C", dirPath, "-czf", "-", ".")
 	tarCmd.Stdout = &tarBuf
 	if err := tarCmd.Run(); err != nil {
 		return fmt.Errorf("archive release dir: %w", err)
@@ -385,7 +489,7 @@ func distributeDirToWorker(workerIP, dirPath string) error {
 			break
 		}
 	}
-	remoteCmd := fmt.Sprintf("sudo mkdir -p '%s' && sudo rm -rf '%s' && sudo tar -C '%s' -xzf -", parent, dirPath, parent)
+	remoteCmd := fmt.Sprintf("sudo sh -c '%s' gbnt-sync '%s'", remoteMirrorScript, dirPath)
 	sshArgs = append(sshArgs, fmt.Sprintf("ubuntu@%s", workerIP), remoteCmd)
 	cmd := exec.Command("ssh", sshArgs...)
 	cmd.Stdin = &tarBuf
