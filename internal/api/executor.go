@@ -187,13 +187,13 @@ func executeRemoteWorkerTask(task db.Task, svc db.Service, node db.Node) {
 	}
 
 	if svc.CpuLimit != "" {
-		dockerArgs = append(dockerArgs, "--cpus", fmt.Sprintf("'%s'", svc.CpuLimit))
+		dockerArgs = append(dockerArgs, "--cpus", fmt.Sprintf("'%s'", strings.ReplaceAll(svc.CpuLimit, "'", "'\\''")))
 	}
 	if svc.MemoryLimit != "" {
-		dockerArgs = append(dockerArgs, "--memory", fmt.Sprintf("'%s'", svc.MemoryLimit))
+		dockerArgs = append(dockerArgs, "--memory", fmt.Sprintf("'%s'", strings.ReplaceAll(svc.MemoryLimit, "'", "'\\''")))
 	}
 	if svc.MemoryReservation != "" {
-		dockerArgs = append(dockerArgs, "--memory-reservation", fmt.Sprintf("'%s'", svc.MemoryReservation))
+		dockerArgs = append(dockerArgs, "--memory-reservation", fmt.Sprintf("'%s'", strings.ReplaceAll(svc.MemoryReservation, "'", "'\\''")))
 	}
 
 	for _, p := range svc.Ports {

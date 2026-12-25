@@ -294,25 +294,31 @@ func executeBlueGreen(
 			svc.Constraints = def.Constraints
 			svc.CpuLimit = def.CpuLimit
 			svc.MemoryLimit = def.MemoryLimit
+			svc.CpuReservation, svc.MemoryReservation = def.CpuReservation, def.MemoryReservation
+			svc.DNS, svc.DnsSearch = def.DNS, def.DnsSearch
 			svc.Healthcheck = def.Healthcheck
 			svc.Options = def.Options
 		} else {
 			svc = db.Service{
-				ID:              uuid.New().String(),
-				StackID:         stack.ID,
-				Name:            name,
-				Image:           def.Image,
-				Runtime:         db.RuntimeDocker,
-				Healthcheck:     def.Healthcheck,
-				Options:         def.Options,
-				DesiredReplicas: def.Replicas,
-				Constraints:     def.Constraints,
-				Ports:           def.Ports,
-				Env:             def.Env,
-				Volumes:         def.Volumes,
-				Command:         def.Command,
-				CpuLimit:        def.CpuLimit,
-				MemoryLimit:     def.MemoryLimit,
+				ID:                uuid.New().String(),
+				StackID:           stack.ID,
+				Name:              name,
+				Image:             def.Image,
+				Runtime:           db.RuntimeDocker,
+				Healthcheck:       def.Healthcheck,
+				Options:           def.Options,
+				DesiredReplicas:   def.Replicas,
+				Constraints:       def.Constraints,
+				Ports:             def.Ports,
+				Env:               def.Env,
+				Volumes:           def.Volumes,
+				Command:           def.Command,
+				CpuLimit:          def.CpuLimit,
+				MemoryLimit:       def.MemoryLimit,
+				CpuReservation:    def.CpuReservation,
+				MemoryReservation: def.MemoryReservation,
+				DNS:               def.DNS,
+				DnsSearch:         def.DnsSearch,
 			}
 			db.DB.Create(&svc)
 		}
@@ -604,6 +610,9 @@ func executeRolling(
 			svc.Command = def.Command
 			svc.DesiredReplicas = def.Replicas
 			svc.Constraints = def.Constraints
+			svc.CpuLimit, svc.MemoryLimit = def.CpuLimit, def.MemoryLimit
+			svc.CpuReservation, svc.MemoryReservation = def.CpuReservation, def.MemoryReservation
+			svc.DNS, svc.DnsSearch = def.DNS, def.DnsSearch
 			svc.Healthcheck = def.Healthcheck
 			svc.Options = def.Options
 		} else {
@@ -621,6 +630,13 @@ func executeRolling(
 				Env:             def.Env,
 				Volumes:         def.Volumes,
 				Command:         def.Command,
+				CpuLimit:        def.CpuLimit,
+				MemoryLimit:     def.MemoryLimit,
+
+				CpuReservation:    def.CpuReservation,
+				MemoryReservation: def.MemoryReservation,
+				DNS:               def.DNS,
+				DnsSearch:         def.DnsSearch,
 			}
 			db.DB.Create(&svc)
 		}
@@ -1255,6 +1271,11 @@ type rolloutServiceDef struct {
 	MemoryLimit string
 	Healthcheck *db.HealthcheckConfig
 	Options     *db.ContainerOptions
+
+	CpuReservation    string
+	MemoryReservation string
+	DNS               []string
+	DnsSearch         []string
 }
 
 func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServiceDef, error) {
@@ -1262,14 +1283,18 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 		Services map[string]struct {
 			compose.Options `yaml:",inline"`
 
-			Image       string      `yaml:"image"`
-			Ports       []string    `yaml:"ports"`
-			Environment interface{} `yaml:"environment"`
-			Volumes     []string    `yaml:"volumes"`
-			Command     interface{} `yaml:"command"`
-			Labels      interface{} `yaml:"labels"`
-			Cpus        string      `yaml:"cpus"`
-			MemLimit    string      `yaml:"mem_limit"`
+			DNS            compose.Lenient[compose.StringOrSlice] `yaml:"dns"`
+			DnsSearch      compose.Lenient[compose.StringOrSlice] `yaml:"dns_search"`
+			MemReservation compose.FlexString                     `yaml:"mem_reservation"`
+
+			Image       string             `yaml:"image"`
+			Ports       []string           `yaml:"ports"`
+			Environment interface{}        `yaml:"environment"`
+			Volumes     []string           `yaml:"volumes"`
+			Command     interface{}        `yaml:"command"`
+			Labels      interface{}        `yaml:"labels"`
+			Cpus        compose.FlexString `yaml:"cpus"`
+			MemLimit    compose.FlexString `yaml:"mem_limit"`
 			Healthcheck *struct {
 				Test        interface{} `yaml:"test"`
 				Interval    string      `yaml:"interval"`
@@ -1284,12 +1309,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 				Placement struct {
 					Constraints []string `yaml:"constraints"`
 				} `yaml:"placement"`
-				Resources struct {
-					Limits struct {
-						Cpus   string `yaml:"cpus"`
-						Memory string `yaml:"memory"`
-					} `yaml:"limits"`
-				} `yaml:"resources"`
+				Resources compose.Lenient[compose.Resources] `yaml:"resources"`
 			} `yaml:"deploy"`
 		} `yaml:"services"`
 	}
@@ -1332,14 +1352,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			}
 			cmd = strings.Join(parts, " ")
 		}
-		cpuLim := s.Deploy.Resources.Limits.Cpus
-		if cpuLim == "" {
-			cpuLim = s.Cpus
-		}
-		memLim := s.Deploy.Resources.Limits.Memory
-		if memLim == "" {
-			memLim = s.MemLimit
-		}
+		limits := s.Deploy.Resources.Value.Resolve(s.Cpus, s.MemLimit, s.MemReservation, flattenAnyLabels(s.Labels))
 		var hc *db.HealthcheckConfig
 		if s.Healthcheck != nil {
 			var testSlice []string
@@ -1372,10 +1385,15 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			Volumes:     s.Volumes,
 			Command:     cmd,
 			Constraints: constraints,
-			CpuLimit:    cpuLim,
-			MemoryLimit: memLim,
+			CpuLimit:    limits.Cpu,
+			MemoryLimit: limits.Memory,
 			Healthcheck: hc,
 			Options:     s.Container(),
+
+			CpuReservation:    limits.CpuReservation,
+			MemoryReservation: limits.MemoryReservation,
+			DNS:               s.DNS.Value.Servers(),
+			DnsSearch:         s.DnsSearch.Value.Servers(),
 		}
 		if quoted, ok := entrypointCommands[name]; ok {
 			def := out[name]

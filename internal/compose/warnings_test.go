@@ -73,3 +73,28 @@ services:
 		t.Errorf("clean file warnings = %q", got)
 	}
 }
+
+func TestWarningsForUnusableRunValues(t *testing.T) {
+	const raw = `
+services:
+  app:
+    image: a
+    cpus: ${CPUS}
+    dns: {a: b}
+    healthcheck: {test: "curl ${URL}", interval: "${INTERVAL}"}
+    deploy:
+      resources: none
+  ok:
+    image: a
+    healthcheck: {test: "curl ${URL}"}
+`
+	want := []string{
+		`service "app": "cpus" uses a variable, which is not substituted, and is ignored`,
+		`service "app": "deploy.resources" has an invalid value and is ignored`,
+		`service "app": "dns" has an invalid value and is ignored`,
+		`service "app": "healthcheck" uses a variable, which is not substituted, and is ignored`,
+	}
+	if got := Warnings(raw); !slices.Equal(got, want) {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+}

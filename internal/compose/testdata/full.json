@@ -1,0 +1,13 @@
+{
+  "command": "'echo hello && sleep 1'",
+  "cpu_limit": "0.5",
+  "memory_limit": "256m",
+  "cpu_reservation": "0.25",
+  "memory_reservation": "64m",
+  "dns": ["192.168.1.53"],
+  "dns_search": ["gbnt.local"],
+  "healthcheck": {"test": ["CMD-SHELL", "curl -f http://localhost"], "interval": "10s", "retries": 3},
+  "options": {"entrypoint": ["/bin/sh", "-c"], "user": "1000", "cap_drop": ["ALL"], "no_new_privileges": true,
+    "extra_hosts": ["registry:10.0.0.5"], "tmpfs": ["/run"], "init": true, "stop_timeout_seconds": 60,
+    "ulimits": ["nofile=1024:2048"], "sysctls": ["net.core.somaxconn=512"]}
+}

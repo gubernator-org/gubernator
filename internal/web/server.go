@@ -185,13 +185,36 @@ type composeService struct {
 	Volumes     []string   `yaml:"volumes"`
 	Command     commandVal `yaml:"command"`
 	Labels      labelsMap  `yaml:"labels"`
-	Deploy      struct {
+	// Keys the dashboard did not read before are lenient, so that files it
+	// accepted keep deploying.
+	Healthcheck    composespec.Lenient[*composespec.Healthcheck]  `yaml:"healthcheck"`
+	DNS            composespec.Lenient[composespec.StringOrSlice] `yaml:"dns"`
+	DnsSearch      composespec.Lenient[composespec.StringOrSlice] `yaml:"dns_search"`
+	Cpus           composespec.FlexString                         `yaml:"cpus"`
+	MemLimit       composespec.FlexString                         `yaml:"mem_limit"`
+	MemReservation composespec.FlexString                         `yaml:"mem_reservation"`
+	Deploy         struct {
 		Replicas  int       `yaml:"replicas"`
 		Labels    labelsMap `yaml:"labels"`
 		Placement struct {
 			Constraints []string `yaml:"constraints"`
 		} `yaml:"placement"`
+		Resources composespec.Lenient[composespec.Resources] `yaml:"resources"`
 	} `yaml:"deploy"`
+}
+
+func (s composeService) limits() composespec.Limits {
+	return s.Deploy.Resources.Value.Resolve(s.Cpus, s.MemLimit, s.MemReservation, s.Labels)
+}
+
+// applyRunSettings copies to a service record how its containers must be run.
+func (s composeService) applyRunSettings(svc *db.Service) {
+	limits := s.limits()
+	svc.CpuLimit, svc.MemoryLimit = limits.Cpu, limits.Memory
+	svc.CpuReservation, svc.MemoryReservation = limits.CpuReservation, limits.MemoryReservation
+	svc.DNS, svc.DnsSearch = s.DNS.Value.Servers(), s.DnsSearch.Value.Servers()
+	svc.Healthcheck = s.Healthcheck.Value.Config()
+	svc.Options = s.Container()
 }
 
 // parseWebCompose unmarshals a compose file into the dashboard types.
@@ -226,7 +249,7 @@ func resolveWebComposeServices(compose *composeFile, explicitHint string) (stack
 		rt, cfg := unikernel.ResolveServiceRuntime(
 			hint, srv.Runtime, svcX, srv.Image,
 			srv.Labels, srv.Deploy.Labels, srv.Deploy.Placement.Constraints,
-			"", "", string(srv.Command),
+			srv.limits().Cpu, srv.limits().Memory, string(srv.Command),
 		)
 		svcRuntimes[name] = rt
 		svcConfigs[name] = cfg
@@ -2473,8 +2496,8 @@ func deployStackHandler(c *gin.Context) {
 			Env:             []string(srvDef.Environment),
 			Volumes:         srvDef.Volumes,
 			Command:         string(srvDef.Command),
-			Options:         srvDef.Container(),
 		}
+		srvDef.applyRunSettings(&service)
 		newServices = append(newServices, service)
 	}
 
@@ -2714,8 +2737,8 @@ func saveStackHandler(c *gin.Context) {
 				Env:             []string(srvDef.Environment),
 				Volumes:         srvDef.Volumes,
 				Command:         string(srvDef.Command),
-				Options:         srvDef.Container(),
 			}
+			srvDef.applyRunSettings(&service)
 			db.DB.Create(&service)
 			// DO NOT call webScheduleService! This is save-only (draft mode).
 		}
@@ -3004,8 +3027,8 @@ func redeployStackHandler(c *gin.Context) {
 				Env:             []string(srvDef.Environment),
 				Volumes:         srvDef.Volumes,
 				Command:         string(srvDef.Command),
-				Options:         srvDef.Container(),
 			}
+			srvDef.applyRunSettings(&service)
 			db.DB.Create(&service)
 			webScheduleService(&service, "")
 			summary = append(summary, fmt.Sprintf("%s: created (%d replicas)", srvName, newReplicas))
@@ -3148,7 +3171,16 @@ func serviceDefinitionChanged(existing db.Service, newDef composeService) bool {
 	if !stringSlicesEqual(existing.Constraints, newDef.Deploy.Placement.Constraints) {
 		return true
 	}
-	if !reflect.DeepEqual(existing.Options, newDef.Container()) {
+	var updated db.Service
+	newDef.applyRunSettings(&updated)
+	if !stringSlicesEqual(existing.DNS, updated.DNS) || !stringSlicesEqual(existing.DnsSearch, updated.DnsSearch) {
+		return true
+	}
+	if existing.CpuLimit != updated.CpuLimit || existing.MemoryLimit != updated.MemoryLimit ||
+		existing.CpuReservation != updated.CpuReservation || existing.MemoryReservation != updated.MemoryReservation {
+		return true
+	}
+	if !reflect.DeepEqual(existing.Healthcheck, updated.Healthcheck) || !reflect.DeepEqual(existing.Options, updated.Options) {
 		return true
 	}
 	return false
@@ -3799,7 +3831,7 @@ func updateServiceRecord(svc *db.Service, newDef composeService, replicas int, r
 	svc.Env = newDef.Environment
 	svc.Volumes = newDef.Volumes
 	svc.Command = string(newDef.Command)
-	svc.Options = newDef.Container()
+	newDef.applyRunSettings(svc)
 	svc.Constraints = constraints
 	svc.DesiredReplicas = replicas
 	db.DB.Save(svc)

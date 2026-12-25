@@ -57,6 +57,7 @@ func Warnings(raw string, unikernels ...string) []string {
 	var parsed struct {
 		Services map[string]struct {
 			Options `yaml:",inline"`
+			Runtime runtimeKeys `yaml:",inline"`
 		} `yaml:"services"`
 	}
 	// The deploy already parsed the file; a failure here only loses option details.
@@ -106,6 +107,9 @@ func Warnings(raw string, unikernels ...string) []string {
 			default:
 				add(key, "is not a known Compose key")
 			}
+		}
+		for key, note := range runtimeProblems(parsed.Services[name].Runtime) {
+			add(key, note)
 		}
 		for _, key := range []string{"image", "ports", "volumes", "environment"} {
 			if usesVariable(def[key]) {
@@ -216,5 +220,52 @@ func volumeWarnings(v any) []string {
 			out = append(out, fmt.Sprintf("volume %q: \"name\" is ignored and the volume is called %q", name, name))
 		}
 	}
+	return out
+}
+
+// runtimeKeys are the applied keys whose values can still be unusable.
+type runtimeKeys struct {
+	DNS            yaml.Node `yaml:"dns"`
+	DnsSearch      yaml.Node `yaml:"dns_search"`
+	Cpus           yaml.Node `yaml:"cpus"`
+	MemLimit       yaml.Node `yaml:"mem_limit"`
+	MemReservation yaml.Node `yaml:"mem_reservation"`
+	Healthcheck    yaml.Node `yaml:"healthcheck"`
+	Deploy         struct {
+		Resources yaml.Node `yaml:"resources"`
+	} `yaml:"deploy"`
+}
+
+func runtimeProblems(k runtimeKeys) map[string]string {
+	out := map[string]string{}
+	check := func(key string, node yaml.Node, dst any) {
+		if node.IsZero() {
+			return
+		}
+		var v any
+		if node.Decode(dst) != nil || node.Decode(&v) != nil {
+			out[key] = "has an invalid value and is ignored"
+			return
+		}
+		// StringOrSlice takes a map as empty without an error.
+		if _, isMap := v.(map[string]any); isMap && strings.HasPrefix(key, "dns") {
+			out[key] = "has an invalid value and is ignored"
+			return
+		}
+		// A healthcheck test runs in the container's shell, which expands it.
+		if m, ok := v.(map[string]any); ok && key == "healthcheck" {
+			delete(m, "test")
+		}
+		if hasDollar(v) {
+			out[key] = "uses a variable, which is not substituted, and is ignored"
+		}
+	}
+	check("dns", k.DNS, &StringOrSlice{})
+	check("dns_search", k.DnsSearch, &StringOrSlice{})
+	check("cpus", k.Cpus, new(FlexString))
+	check("mem_limit", k.MemLimit, new(FlexString))
+	check("mem_reservation", k.MemReservation, new(FlexString))
+	check("healthcheck", k.Healthcheck, &Healthcheck{})
+	check("deploy.resources", k.Deploy.Resources, &Resources{})
 	return out
 }
