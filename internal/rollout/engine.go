@@ -905,14 +905,9 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 	}
 
 	if toRev <= 0 {
-		if direction == "rollforward" {
-			toRev = stack.CurrentRevision + 1
-		} else {
-			toRev = stack.CurrentRevision - 1
+		if toRev, err = adjacentRevision(stack, direction); err != nil {
+			return nil, err
 		}
-	}
-	if toRev <= 0 {
-		return nil, fmt.Errorf("no previous revision available to rollback for stack %q", stack.Name)
 	}
 
 	targetRev, err := GetRevision(stack.Name, toRev)
@@ -1063,6 +1058,27 @@ func NavigateRevision(ctx context.Context, stackIDOrName string, direction strin
 		return nil, err
 	}
 	return res, nil
+}
+
+// adjacentRevision picks the default target of a rollback or rollforward, skipping
+// revisions that never served traffic.
+func adjacentRevision(stack *db.Stack, direction string) (int, error) {
+	cond, order := "revision_number < ?", "revision_number desc"
+	if direction == "rollforward" {
+		cond, order = "revision_number > ?", "revision_number asc"
+	}
+	var rev db.StackRevision
+	if err := db.DB.Where("stack_name = ? AND status NOT IN ?", stack.Name, []string{"failed", "preview"}).
+		Where(cond, stack.CurrentRevision).Order(order).Limit(1).Find(&rev).Error; err != nil {
+		return 0, fmt.Errorf("find %s revision for stack %q: %w", direction, stack.Name, err)
+	}
+	if rev.RevisionNumber > 0 {
+		return rev.RevisionNumber, nil
+	}
+	if direction == "rollforward" {
+		return 0, fmt.Errorf("revision %d for stack %q not found", stack.CurrentRevision+1, stack.Name)
+	}
+	return 0, fmt.Errorf("no previous revision available to rollback for stack %q", stack.Name)
 }
 
 // ApplyStackUpdate checks for available repository/image updates and applies them with zero downtime via Caddy

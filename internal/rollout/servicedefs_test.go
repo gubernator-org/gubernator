@@ -293,3 +293,39 @@ func TestRollingRemovesDeletedService(t *testing.T) {
 	assertRows(t, stack.ID, "web=nginx:1.26 x3")
 	log.assertNoLeak(t)
 }
+
+func TestDefaultNavigationSkipsFailedAndPreviewRevisions(t *testing.T) {
+	stack, _ := newDeployedStack(t, specCompose(nil, webV1))
+	for _, status := range []string{"failed", "preview"} {
+		if _, err := RecordRevision(&stack, specCompose(nil, webV2), nil, nil, RevisionOptions{Status: status}); err != nil {
+			t.Fatalf("record %s revision: %v", status, err)
+		}
+	}
+	deploy(t, stack.ID, specCompose(nil, webV2)) // revision 4
+
+	if res := navigate(t, stack.ID, "rollback", 0); res.RevisionNumber != 1 {
+		t.Fatalf("default rollback went to revision %d, want 1", res.RevisionNumber)
+	}
+	if res := navigate(t, stack.ID, "rollforward", 0); res.RevisionNumber != 4 {
+		t.Fatalf("default rollforward went to revision %d, want 4", res.RevisionNumber)
+	}
+	if res := navigate(t, stack.ID, "rollback", 2); res.RevisionNumber != 2 {
+		t.Fatalf("explicit rollback went to revision %d, want 2", res.RevisionNumber)
+	}
+}
+
+func TestDefaultNavigationWithoutCandidate(t *testing.T) {
+	stack, _ := newDeployedStack(t, specCompose(nil, webV1))
+	if _, err := RecordRevision(&stack, specCompose(nil, webV2), nil, nil, RevisionOptions{Status: "failed"}); err != nil {
+		t.Fatalf("record failed revision: %v", err)
+	}
+	for direction, want := range map[string]string{
+		"rollback":    "no previous revision available",
+		"rollforward": "revision 2 for stack",
+	} {
+		_, err := NavigateRevision(context.Background(), stack.ID, direction, 0, "", false, "admin")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: got %v, want error containing %q", direction, err, want)
+		}
+	}
+}
