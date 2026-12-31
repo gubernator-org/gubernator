@@ -24,6 +24,17 @@ var (
 	siemChan    = make(chan *db.AuditLog, 2000)
 	siemOnce    sync.Once
 	genesisHash = strings.Repeat("0", 64)
+
+	// timeNow is a variable so tests can control the clock.
+	timeNow = time.Now
+)
+
+// The chain is linked in insertion order, so it is also read in insertion order.
+// Timestamps cannot be used for that: two entries can share one, and the clock can be
+// set back (NTP, manual change). SQLite assigns increasing rowids to new rows.
+const (
+	oldestFirst = "rowid asc"
+	newestFirst = "rowid desc"
 )
 
 func init() {
@@ -69,14 +80,17 @@ func RecordEvent(username, provider, ipAddress, action, status, details string) 
 	// 1. Retrieve the latest audit log to establish prev_hash link
 	var lastLog db.AuditLog
 	prevHash := genesisHash
-	if err := db.DB.Order("timestamp desc, id desc").First(&lastLog).Error; err == nil {
+	if err := db.DB.Order(newestFirst).Take(&lastLog).Error; err == nil {
 		if lastLog.Hash != "" {
 			prevHash = lastLog.Hash
 		}
 	}
 
 	id := "aud-" + uuid.New().String()[:12]
-	now := time.Now().UTC()
+	now := timeNow().UTC()
+	// Normalize before hashing: verification hashes the values as they are stored.
+	action = strings.ToUpper(strings.TrimSpace(action))
+	status = strings.ToUpper(strings.TrimSpace(status))
 	if username == "" {
 		username = "system"
 	}
@@ -92,8 +106,8 @@ func RecordEvent(username, provider, ipAddress, action, status, details string) 
 		Username:  username,
 		Provider:  provider,
 		IPAddress: ipAddress,
-		Action:    strings.ToUpper(strings.TrimSpace(action)),
-		Status:    strings.ToUpper(strings.TrimSpace(status)),
+		Action:    action,
+		Status:    status,
 		Details:   details,
 		PrevHash:  prevHash,
 		Hash:      hash,
@@ -245,7 +259,7 @@ func VerifyChainIntegrity() (*VerificationResult, error) {
 	defer chainMu.Unlock()
 
 	var logs []db.AuditLog
-	if err := db.DB.Order("timestamp asc, id asc").Find(&logs).Error; err != nil {
+	if err := db.DB.Order(oldestFirst).Find(&logs).Error; err != nil {
 		return nil, err
 	}
 
