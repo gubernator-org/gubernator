@@ -448,3 +448,42 @@ services:
 		t.Fatalf("unexpected worker healthcheck: %+v", workerHC)
 	}
 }
+
+// A rollout keeps a stack on its current node, except for a required service
+// whose data is elsewhere. A target the user asks for is left alone.
+func TestRolloutTargetsFollowRequiredData(t *testing.T) {
+	compose := `
+services:
+  db:
+    image: postgres:16
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    labels:
+      - "gbnt.storage.affinity=required"
+      - "gbnt.deploy.drain_grace=0s"
+`
+	for _, tt := range []struct{ name, strategy, requested, want string }{
+		{"blue-green", StrategyBlueGreen, "", "auto"},
+		{"rolling", StrategyRolling, "", "auto"},
+		{"requested node", StrategyBlueGreen, "node-local-manager", "node-local-manager"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setupRolloutTestDB(t)
+			db.DB.Create(&db.Node{ID: "node-test-data", IP: "10.4.0.1", Role: "worker", Status: "down"})
+			stack := db.Stack{ID: "stk-aff", Name: "aff", NodeID: "node-local-manager", RawComposeFile: compose}
+			db.DB.Create(&stack)
+			db.DB.Create(&db.Service{ID: "svc-aff", StackID: stack.ID, Name: "db", Image: "postgres:16", DesiredReplicas: 1})
+			db.DB.Create(&db.DataPlacement{StackName: "aff", ServiceName: "db", NodeID: "node-test-data", LastSeenAt: time.Now()})
+
+			var got string
+			ScheduleTaskFn = func(_ *db.Service, targetNode, _ string, _ int, _ string, _ map[string]string) *db.Task {
+				got = targetNode
+				return nil
+			}
+			_, _ = ExecuteRollout(context.Background(), RolloutRequest{StackIDOrName: stack.ID, Strategy: tt.strategy, TargetNode: tt.requested})
+			if got != tt.want {
+				t.Errorf("scheduled with target %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

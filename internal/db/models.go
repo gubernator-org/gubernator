@@ -579,6 +579,14 @@ type ManagedGlusterVolume struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// DataPlacement remembers that a node holds the local volumes of a service.
+type DataPlacement struct {
+	StackName   string    `gorm:"primaryKey;type:varchar(255)" json:"stack_name"`
+	ServiceName string    `gorm:"primaryKey;type:varchar(255)" json:"service_name"`
+	NodeID      string    `gorm:"primaryKey;type:varchar(255)" json:"node_id"`
+	LastSeenAt  time.Time `json:"last_seen_at"`
+}
+
 // DirectoryEntry represents a file or folder discovered in a storage directory.
 type DirectoryEntry struct {
 	Name          string    `json:"name"`

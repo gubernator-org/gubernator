@@ -15,6 +15,7 @@ import (
 	"github.com/gubernator-org/gubernator/internal/db"
 	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/monitor"
+	"github.com/gubernator-org/gubernator/internal/storage"
 	"github.com/gubernator-org/gubernator/internal/unikernel"
 )
 
@@ -90,6 +91,8 @@ func ReconcileClusterServices() (prunedCount int, rescheduledCount int) {
 		sName := strings.ToLower(stack.Name)
 		if isSystemStack(sID) || strings.Contains(sName, "core-gbnt") || strings.Contains(sName, "monitor") ||
 			strings.Contains(sName, "topology") || strings.Contains(sName, "scope") {
+			// User stacks matched by name are not repaired here, but deploys still need their data.
+			recordPlacements(&stack)
 			continue
 		}
 
@@ -230,8 +233,18 @@ func PruneAllDeadAndOrphanTasks() (prunedCount int, err error) {
 	return p, nil
 }
 
+// recordPlacements remembers where the data of a user stack lives.
+func recordPlacements(stack *db.Stack) {
+	if !isSystemStack(stack.ID) {
+		storage.RecordPlacements(*stack)
+	}
+}
+
 // reconcileStackInternal performs the core reconciliation logic for a single stack.
 func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool) (prunedCount int, rescheduledCount int) {
+	// Before anything marks tasks dead, and also while a rollout is in progress.
+	recordPlacements(stack)
+
 	// Skip stacks undergoing an active Zero-Downtime rollout/preview so verifying/draining/preview slots are never pruned.
 	switch stack.RolloutStatus {
 	case "in_progress", "verifying", "awaiting_promotion", "switching", "draining", "paused":
@@ -410,7 +423,8 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 				// the stack would collapse onto one host.
 				targetHost = "auto"
 				spread = desired > 1
-			} else if targetHost != "" {
+			} else if targetHost != "" && !storage.BoundToData(stack.Name, &svc) {
+				// A service bound to its data never moves the stack to another host.
 				var targetCheck db.Node
 				if err := db.DB.First(&targetCheck, "id = ?", targetHost).Error; err != nil || (targetCheck.Status != "active" && targetCheck.Status != "ready") {
 					// Host is unreachable or down! Re-evaluate optimal host for stack
@@ -423,7 +437,8 @@ func reconcileStackInternal(stack *db.Stack, validContainerNames map[string]bool
 			}
 			assigned := make(map[string]int)
 			for i := 0; i < missing; i++ {
-				newTask := ScheduleSingleReplicaWithSpread(&svc, targetHost, spread, assigned)
+				target := storage.PlacementTarget(&svc, "", targetHost)
+				newTask := ScheduleSingleReplicaWithSpread(&svc, target, spread, assigned)
 				// A "none" task is the dead placeholder left when no node fits the constraints.
 				if newTask != nil && newTask.NodeID != "none" {
 					rescheduledCount++

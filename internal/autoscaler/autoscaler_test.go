@@ -173,3 +173,26 @@ func TestMatchesConstraints(t *testing.T) {
 		t.Errorf("expected node to fail constraint for wrong hostname")
 	}
 }
+
+func TestScaleUpWaitsForRequiredData(t *testing.T) {
+	if err := db.Init("file:scaleup-affinity?mode=memory&cache=shared"); err != nil {
+		t.Fatalf("db.Init: %v", err)
+	}
+	db.DB.Create(&db.Node{ID: "n-data", IP: "10.2.0.1", Status: "down"})
+	db.DB.Create(&db.Node{ID: "n-other", IP: "10.2.0.2", Status: "active"})
+	db.DB.Create(&db.Stack{ID: "s-aff", Name: "aff", NodeID: "n-other"})
+	svc := db.Service{ID: "svc-aff", StackID: "s-aff", Name: "db", Image: "postgres", DesiredReplicas: 1,
+		Volumes: []string{"pgdata:/data"}, Constraints: []string{"gbnt.storage.affinity=required"}}
+	db.DB.Create(&svc)
+	db.DB.Create(&db.DataPlacement{StackName: "aff", ServiceName: "db", NodeID: "n-data", LastSeenAt: time.Now()})
+
+	err := ExecuteScaleUp(&svc, []db.Task{{NodeID: "n-data"}}, &AutoscalePolicy{Scope: "cluster"}, 2)
+	if err == nil {
+		t.Errorf("scale up must not start a replica while the data node is down")
+	}
+	var n int64
+	db.DB.Model(&db.Task{}).Where("service_id = ?", svc.ID).Count(&n)
+	if n != 0 {
+		t.Errorf("created %d tasks", n)
+	}
+}

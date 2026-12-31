@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gopkg.in/yaml.v3"
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/db"
@@ -33,7 +34,7 @@ func wireRolloutSeams() {
 	rollout.GenerateIngressSyncFn = aqueducts.GenerateCaddyfileSync
 	rollout.GenerateHostsFn = aqueducts.GenerateHostsFile
 	rollout.ResolveNodeFn = SelectOptimalNodeForStack
-	rollout.RecreateStackFn = DeployStackRaw
+	rollout.RecreateStackFn = redeployStack
 	rollout.ExecInContainerFn = func(task db.Task, command string) error {
 		cName := task.ContainerName
 		if cName == "" {
@@ -328,7 +329,7 @@ func StackGitSyncHandler(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		redeployed, err := DeployStackRaw(stack.Name, stack.RawComposeFile, stack.NodeID)
+		redeployed, err := redeployStack(stack.Name, stack.RawComposeFile, stack.NodeID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -394,4 +395,19 @@ func StackWebhookHandler(c *gin.Context) {
 	}(stack.ID)
 
 	c.JSON(http.StatusAccepted, gin.H{"status": "accepted", "stack_id": stack.ID, "webhook_id": uuid.New().String()[:8]})
+}
+
+// redeployStack recreates a stack where it is, unless a required service has to
+// follow its data: the current node is not a choice the user made just now.
+func redeployStack(stackName, composeRaw, currentNode string) (*db.Stack, error) {
+	var compose ComposeFile
+	if err := yaml.Unmarshal([]byte(strings.ReplaceAll(composeRaw, "{{stack.name}}", stackName)), &compose); err == nil && currentNode != MultiHostNodeID {
+		for _, svc := range affinityServices(&compose) {
+			if storage.BoundToData(stackName, &svc) {
+				currentNode = "auto"
+				break
+			}
+		}
+	}
+	return DeployStackRaw(stackName, composeRaw, currentNode)
 }

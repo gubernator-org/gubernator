@@ -208,6 +208,13 @@ class ComposeAutocomplete {
       snippet: '        - "gbnt.placement.strategy=spread"\n',
     ),
     ComposeSnippet(
+      label: 'gbnt.storage.affinity',
+      category: 'Placement',
+      description: 'Keep a stateful service with its local volumes (preferred, required, none)',
+      icon: Icons.storage,
+      snippet: '        - "gbnt.storage.affinity=required"  # preferred | required | none\n',
+    ),
+    ComposeSnippet(
       label: 'placement.constraints (legacy)',
       category: 'Placement',
       description: 'Legacy Compose deploy.placement.constraints syntax',
