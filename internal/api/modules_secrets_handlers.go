@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -57,7 +58,11 @@ func SecretUpsertHandler(c *gin.Context) {
 	}
 	sec, err := secrets.UpsertSecret(req.Name, req.Value, req.Description, req.Scope, "api")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		status := http.StatusBadRequest
+		if errors.Is(err, secrets.ErrSecretScopeConflict) {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, sec)

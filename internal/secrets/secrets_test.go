@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -247,8 +248,25 @@ func TestUpsertSecretWithoutScope(t *testing.T) {
 		t.Error("another stack can read the secret after rotating it")
 	}
 
-	moved, err := UpsertSecret("PAYMENTS_KEY", "value-3", "", "global", "admin")
-	if err != nil || moved.Scope != "global" {
-		t.Fatalf("explicit scope: got %+v (%v), want global", moved, err)
+	for _, otherScope := range []string{"global", "billing"} {
+		_, err := UpsertSecret("PAYMENTS_KEY", "value-conflict", "", otherScope, "admin")
+		if !errors.Is(err, ErrSecretScopeConflict) {
+			t.Fatalf("scope %q: expected ErrSecretScopeConflict, got %v", otherScope, err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "different name") || !strings.Contains(msg, "OpenBao") || !strings.Contains(msg, "gbnt secret enable") {
+			t.Errorf("scope %q: expected rename guidance and OpenBao Vault hint, got %q", otherScope, msg)
+		}
+	}
+	if val, err := GetSecretValue("PAYMENTS_KEY", "payments"); err != nil || val != "value-2" {
+		t.Fatalf("existing secret was modified on conflict: val=%q err=%v", val, err)
+	}
+	if _, err := GetSecretValue("PAYMENTS_KEY", "billing"); err == nil {
+		t.Error("billing stack must not read payments secret after rejected conflict")
+	}
+
+	sameScope, err := UpsertSecret("PAYMENTS_KEY", "value-3", "", "payments", "admin")
+	if err != nil || sameScope.Scope != "payments" || sameScope.Version != 3 {
+		t.Fatalf("same explicit scope: got %+v (%v), want version 3 in payments", sameScope, err)
 	}
 }

@@ -15,6 +15,9 @@ import (
 
 var secretNameRegex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./-]{0,127}$`)
 
+// ErrSecretScopeConflict is returned when saving a secret with a name that already exists in a different scope.
+var ErrSecretScopeConflict = errors.New("secret name already exists in another scope")
+
 // ValidateSecretName enforces safe secret identifier characters.
 func ValidateSecretName(name string) error {
 	name = strings.TrimSpace(name)
@@ -64,6 +67,18 @@ func UpsertSecret(name, value, description, scope, createdBy string) (*db.Praeto
 		createdBy = "system"
 	}
 
+	var existing db.PraetorianSecret
+	findErr := db.DB.Where("name = ?", name).First(&existing).Error
+	if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+		return nil, findErr
+	}
+	if findErr == nil && scope != "" && scope != existing.Scope {
+		return nil, fmt.Errorf(
+			"%w: secret %q already exists in scope %q — please choose a different name (for example %q) or rotate it in its current scope; if you need hierarchical per-path secret namespaces, you can enable the OpenBao Vault module (`gbnt secret enable` or Dashboard -> Vault / OpenBao)",
+			ErrSecretScopeConflict, name, existing.Scope, scope+"_"+name,
+		)
+	}
+
 	enc, err := EncryptValue(value)
 	if err != nil {
 		return nil, err
@@ -79,8 +94,6 @@ func UpsertSecret(name, value, description, scope, createdBy string) (*db.Praeto
 		}
 	}
 
-	var existing db.PraetorianSecret
-	findErr := db.DB.Where("name = ?", name).First(&existing).Error
 	if findErr == nil {
 		existing.EncryptedValue = enc
 		existing.ValueHint = hint
@@ -97,9 +110,6 @@ func UpsertSecret(name, value, description, scope, createdBy string) (*db.Praeto
 			return nil, fmt.Errorf("update secret: %w", err)
 		}
 		return &existing, nil
-	}
-	if !errors.Is(findErr, gorm.ErrRecordNotFound) {
-		return nil, findErr
 	}
 
 	if scope == "" {
