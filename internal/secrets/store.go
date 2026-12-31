@@ -44,6 +44,8 @@ func ListSecrets(scope string) ([]db.PraetorianSecret, error) {
 }
 
 // UpsertSecret creates a new encrypted secret or rotates the value of an existing one (incrementing Version).
+// An empty scope means "global" for a new secret and "unchanged" for an existing one, so that
+// rotating a stack's secret does not make it readable by every other stack.
 func UpsertSecret(name, value, description, scope, createdBy string) (*db.PraetorianSecret, error) {
 	if db.DB == nil {
 		return nil, errors.New("database is not initialized")
@@ -56,9 +58,6 @@ func UpsertSecret(name, value, description, scope, createdBy string) (*db.Praeto
 		return nil, errors.New("secret value is required")
 	}
 	scope = strings.TrimSpace(scope)
-	if scope == "" {
-		scope = "global"
-	}
 	description = strings.TrimSpace(description)
 	createdBy = strings.TrimSpace(createdBy)
 	if createdBy == "" {
@@ -89,7 +88,9 @@ func UpsertSecret(name, value, description, scope, createdBy string) (*db.Praeto
 		if description != "" {
 			existing.Description = description
 		}
-		existing.Scope = scope
+		if scope != "" {
+			existing.Scope = scope
+		}
 		existing.SyncedToBao = synced
 		existing.CreatedBy = createdBy
 		if err := db.DB.Save(&existing).Error; err != nil {
@@ -101,6 +102,9 @@ func UpsertSecret(name, value, description, scope, createdBy string) (*db.Praeto
 		return nil, findErr
 	}
 
+	if scope == "" {
+		scope = "global"
+	}
 	row := &db.PraetorianSecret{
 		ID:             "sec-" + uuid.New().String()[:8],
 		Name:           name,

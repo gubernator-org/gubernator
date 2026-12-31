@@ -205,7 +205,7 @@ var secretSyncCmd = &cobra.Command{
 
 func init() {
 	secretLsCmd.Flags().StringVar(&secretScopeFlag, "scope", "", "Filter by scope (global or stack name)")
-	secretSetCmd.Flags().StringVar(&secretScopeFlag, "scope", "global", "Secret scope (global or stack name)")
+	secretSetCmd.Flags().StringVar(&secretScopeFlag, "scope", "", "Secret scope: global or stack name (default: global for a new secret, unchanged when rotating)")
 	secretSetCmd.Flags().StringVar(&secretDescFlag, "desc", "", "Optional description")
 
 	secretCmd.AddCommand(secretStatusCmd, secretEnableCmd, secretDisableCmd, secretLsCmd, secretSetCmd, secretRmCmd, secretSyncCmd)

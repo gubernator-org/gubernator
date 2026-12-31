@@ -13,7 +13,8 @@ import (
 )
 
 var (
-	imageNodeFlag      string
+	imageNodeFlag      string // --node of the commands that default to "all"
+	imageOneNodeFlag   string // --node of the commands that default to "manager"
 	imageForceFlag     bool
 	imagePruneAllFlag  bool
 	imageBuildTagFlag  string
@@ -70,7 +71,7 @@ var imageHistoryCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		image := args[0]
-		path := fmt.Sprintf("/v1/images/history?image=%s&node=%s", image, imageNodeFlag)
+		path := fmt.Sprintf("/v1/images/history?image=%s&node=%s", image, imageOneNodeFlag)
 		resp, err := DoAPIRequest("GET", path, nil)
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Failed to connect to Manager: %v\n", err)
@@ -188,13 +189,13 @@ var imageBuildCmd = &cobra.Command{
 		}
 
 		reqBody, _ := json.Marshal(docker.ImageBuildRequest{
-			NodeID:     imageNodeFlag,
+			NodeID:     imageOneNodeFlag,
 			Tag:        imageBuildTagFlag,
 			Dockerfile: dockerfileContent,
 			NoCache:    imageNoCacheFlag,
 		})
 
-		fmt.Printf("🔨 Building image '%s' on node '%s'...\n", imageBuildTagFlag, imageNodeFlag)
+		fmt.Printf("🔨 Building image '%s' on node '%s'...\n", imageBuildTagFlag, imageOneNodeFlag)
 		resp, err := DoAPIRequest("POST", "/v1/images/build", bytes.NewReader(reqBody))
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Failed to connect to Manager: %v\n", err)
@@ -264,7 +265,7 @@ func truncate(s string, maxLen int) string {
 
 func init() {
 	imageLsCmd.Flags().StringVarP(&imageNodeFlag, "node", "n", "all", "Target node ID, IP, or 'all'")
-	imageHistoryCmd.Flags().StringVarP(&imageNodeFlag, "node", "n", "manager", "Target node to inspect")
+	imageHistoryCmd.Flags().StringVarP(&imageOneNodeFlag, "node", "n", "manager", "Target node to inspect")
 	imageRmCmd.Flags().StringVarP(&imageNodeFlag, "node", "n", "all", "Target node ID, IP, or 'all'")
 	imageRmCmd.Flags().BoolVarP(&imageForceFlag, "force", "f", false, "Force removal of image")
 	imagePruneCmd.Flags().StringVarP(&imageNodeFlag, "node", "n", "all", "Target node ID, IP, or 'all'")
@@ -272,7 +273,7 @@ func init() {
 
 	imageBuildCmd.Flags().StringVarP(&imageBuildTagFlag, "tag", "t", "", "Target image tag (e.g. my-app:v1.0)")
 	imageBuildCmd.Flags().StringVarP(&imageBuildFileFlag, "file", "f", "Dockerfile", "Path to Dockerfile")
-	imageBuildCmd.Flags().StringVarP(&imageNodeFlag, "node", "n", "manager", "Target Centurion node to build on")
+	imageBuildCmd.Flags().StringVarP(&imageOneNodeFlag, "node", "n", "manager", "Target Centurion node to build on")
 	imageBuildCmd.Flags().BoolVar(&imageNoCacheFlag, "no-cache", false, "Do not use cache when building image")
 
 	imageDistributeCmd.Flags().StringVarP(&imageNodeFlag, "node", "n", "all", "Target Centurion node ID, IP, or 'all'")

@@ -16,7 +16,8 @@ import (
 )
 
 var (
-	regNodeFlag     string
+	regNodeFlag     string // --node of the image commands, default "manager"
+	regSyncNodeFlag string // --node of "registry sync", default "all"
 	regTagFlag      string
 	regTargetFlag   string
 	regAliasFlag    string
@@ -268,7 +269,7 @@ var registrySyncCmd = &cobra.Command{
 	Short: "Sync docker login credentials to cluster Centurion nodes",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		body, _ := json.Marshal(map[string]string{"node": regNodeFlag})
+		body, _ := json.Marshal(map[string]string{"node": regSyncNodeFlag})
 		resp, err := DoAPIRequest("POST", "/v1/registries/"+args[0]+"/sync", bytes.NewBuffer(body))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -376,6 +377,6 @@ func init() {
 	registryAddCmd.Flags().BoolVar(&regInsecureFlag, "insecure", false, "Allow HTTP / self-signed TLS")
 	_ = registryAddCmd.MarkFlagRequired("name")
 
-	registrySyncCmd.Flags().StringVar(&regNodeFlag, "node", "all", "Target node(s): all, manager, or worker ID")
+	registrySyncCmd.Flags().StringVar(&regSyncNodeFlag, "node", "all", "Target node(s): all, manager, or worker ID")
 	registryDeployLocalCmd.Flags().StringVar(&regDomainFlag, "domain", "registry.gbnt.local", "Caddy domain for local registry")
 }
