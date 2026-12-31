@@ -526,7 +526,7 @@ var legionJoinCmd = &cobra.Command{
 								"cloudresources/scope:latest",
 							}
 							if t.Command != "" {
-								args = append(args, strings.Fields(t.Command)...)
+								args = append(args, docker.SplitCommand(t.Command)...)
 							}
 
 							if err := exec.Command("docker", args...).Run(); err != nil {

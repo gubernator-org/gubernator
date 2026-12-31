@@ -19,6 +19,7 @@ import (
 
 	"github.com/gubernator-org/gubernator/internal/aqueducts"
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/examples"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/monitor"
@@ -108,16 +109,7 @@ func (c *CommandVal) UnmarshalYAML(value *yaml.Node) error {
 		if err := value.Decode(&list); err != nil {
 			return err
 		}
-		var parts []string
-		for _, item := range list {
-			if strings.ContainsAny(item, " \t\n\"'") {
-				escaped := strings.ReplaceAll(item, "'", "'\\''")
-				parts = append(parts, fmt.Sprintf("'%s'", escaped))
-			} else {
-				parts = append(parts, item)
-			}
-		}
-		*c = CommandVal(strings.Join(parts, " "))
+		*c = CommandVal(docker.JoinCommand(list))
 		return nil
 	}
 	return nil

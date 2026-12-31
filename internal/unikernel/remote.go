@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/gubernator-org/gubernator/internal/docker"
 )
 
 func shellQuote(s string) string {
@@ -70,7 +72,7 @@ func RemoteStartCommand(cfg InstanceConfig, instanceName string) string {
 		mem = cfg.MemoryLimit
 	}
 	if len(cmdArgs) == 0 && strings.TrimSpace(cfg.Command) != "" {
-		cmdArgs = strings.Fields(cfg.Command)
+		cmdArgs = docker.SplitCommand(cfg.Command)
 	}
 
 	kraftPlat := plat

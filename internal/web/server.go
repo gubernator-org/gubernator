@@ -122,7 +122,7 @@ func (c *commandVal) UnmarshalYAML(value *yaml.Node) error {
 		if err := value.Decode(&list); err != nil {
 			return err
 		}
-		*c = commandVal(strings.Join(list, " "))
+		*c = commandVal(docker.JoinCommand(list))
 		return nil
 	}
 	return nil

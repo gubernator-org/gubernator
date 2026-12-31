@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/docker"
 )
 
 // KraftDriver executes Unikraft unikernels via the `kraft` CLI (KraftKit)
@@ -292,7 +293,7 @@ func (k *KraftDriver) BuildRunArgs(cfg InstanceConfig, instanceName string, caps
 		args = append(args, cfg.Unikernel.Args...)
 	} else if strings.TrimSpace(cfg.Command) != "" {
 		args = append(args, "--")
-		args = append(args, strings.Fields(cfg.Command)...)
+		args = append(args, docker.SplitCommand(cfg.Command)...)
 	}
 
 	return args

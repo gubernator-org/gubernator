@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gubernator-org/gubernator/internal/db"
+	"github.com/gubernator-org/gubernator/internal/docker"
 	"github.com/gubernator-org/gubernator/internal/gitsync"
 	"github.com/gubernator-org/gubernator/internal/storage"
 )
@@ -1320,7 +1321,7 @@ func parseComposeServicesForRollout(composeRaw string) (map[string]rolloutServic
 			for _, p := range c {
 				parts = append(parts, fmt.Sprintf("%v", p))
 			}
-			cmd = strings.Join(parts, " ")
+			cmd = docker.JoinCommand(parts)
 		}
 		cpuLim := s.Deploy.Resources.Limits.Cpus
 		if cpuLim == "" {
