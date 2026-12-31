@@ -102,8 +102,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 	// Security (CC6.1, CC6.6, CC6.7, CC7.2, CC8.1)
 	cc61 := SOC2Control{
 		ID: "soc2.cc6.1.logical_access", Criteria: "CC6.1", Category: "Security",
-		Title: "Logical Access Controls, MFA & Strong Authentication",
-		Description: "Require MFA for privileged users, strong passwords, lockout, and RBAC.",
+		Title:          "Logical Access Controls, MFA & Strong Authentication",
+		Description:    "Require MFA for privileged users, strong passwords, lockout, and RBAC.",
 		AutoRemediable: true, Remediation: "Enable MFA enforcement, 12-char complexity, and brute-force lockout.",
 	}
 	if (secCfg.MFAEnforced || secCfg.MFAEnforcePrivileged) && secCfg.PasswordMinLength >= 12 && secCfg.MaxFailedLogins > 0 && secCfg.MaxFailedLogins <= 5 {
@@ -120,8 +120,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	cc66 := SOC2Control{
 		ID: "soc2.cc6.6.boundary_protection", Criteria: "CC6.6", Category: "Security",
-		Title: "Logical Boundary Protection (WAF & Rate Limiting)",
-		Description: "Protect external boundaries against SQLi, XSS, RCE, and volumetric abuse.",
+		Title:          "Logical Boundary Protection (WAF & Rate Limiting)",
+		Description:    "Protect external boundaries against SQLi, XSS, RCE, and volumetric abuse.",
 		AutoRemediable: true, Remediation: "Enable Caddy Threat Shield WAF in 'enforce' mode with rate limiting.",
 	}
 	if wafCfg.Enabled && wafCfg.Mode == "enforce" && wafCfg.RateLimitEnabled {
@@ -138,8 +138,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	cc67 := SOC2Control{
 		ID: "soc2.cc6.7.transmission_security", Criteria: "CC6.7", Category: "Security",
-		Title: "Secure Transmission Headers & TLS Policy",
-		Description: "Enforce HTTPS with HSTS, CSP, nosniff, and strict HTTP method controls.",
+		Title:          "Secure Transmission Headers & TLS Policy",
+		Description:    "Enforce HTTPS with HSTS, CSP, nosniff, and strict HTTP method controls.",
 		AutoRemediable: true, Remediation: "Enable InjectSecureHeaders, CSP Balanced, and EnforceHTTPMethods.",
 	}
 	if wafCfg.InjectSecureHeaders && wafCfg.EnforceHTTPMethods && wafCfg.CSPMode != "" && wafCfg.CSPMode != "off" {
@@ -153,8 +153,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	cc72 := SOC2Control{
 		ID: "soc2.cc7.2.anomaly_monitoring", Criteria: "CC7.2", Category: "Security",
-		Title: "Continuous Monitoring, SIEM Forwarding & Audit Integrity",
-		Description: "Monitor anomalies continuously with immutable logs and external SIEM dispatch.",
+		Title:          "Continuous Monitoring, SIEM Forwarding & Audit Integrity",
+		Description:    "Monitor anomalies continuously with immutable logs and external SIEM dispatch.",
 		AutoRemediable: true, Remediation: "Enable SIEM forwarding and verify SHA-256 audit log chain.",
 	}
 	if chainOK && secCfg.SIEMEnabled {
@@ -171,8 +171,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	cc81 := SOC2Control{
 		ID: "soc2.cc8.1.change_management", Criteria: "CC8.1", Category: "Security",
-		Title: "Change Management & Immutable Stack Revisions",
-		Description: "Track infrastructure changes via immutable stack revisions and signed images.",
+		Title:          "Change Management & Immutable Stack Revisions",
+		Description:    "Track infrastructure changes via immutable stack revisions and signed images.",
 		AutoRemediable: true, Remediation: "Enable Gatekeeper signature enforcement and maintain stack revisions.",
 	}
 	if strings.EqualFold(policy.EnforceSignatures, "enforce") && keyCount > 0 {
@@ -187,8 +187,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 	// Availability (A1.1, A1.2, A1.3)
 	a11 := SOC2Control{
 		ID: "soc2.a1.1.capacity_monitoring", Criteria: "A1.1", Category: "Availability",
-		Title: "Capacity & Redundancy Management",
-		Description: "Maintain multi-host capacity telemetry and active node health tracking.",
+		Title:          "Capacity & Redundancy Management",
+		Description:    "Maintain multi-host capacity telemetry and active node health tracking.",
 		AutoRemediable: false, Remediation: "Join at least 2 active Centurion hosts (3 recommended for HA Raft).",
 	}
 	if activeNodeCount >= 3 {
@@ -205,8 +205,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	a12 := SOC2Control{
 		ID: "soc2.a1.2.recovery_backups", Criteria: "A1.2", Category: "Availability",
-		Title: "Automated Encrypted Backups & Recovery Policies",
-		Description: "Maintain scheduled encrypted backups with retention policies.",
+		Title:          "Automated Encrypted Backups & Recovery Policies",
+		Description:    "Maintain scheduled encrypted backups with retention policies.",
 		AutoRemediable: true, Remediation: "Create a daily encrypted BackupSchedule (retention >= 7).",
 	}
 	if encSchedCount > 0 {
@@ -223,8 +223,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	a13 := SOC2Control{
 		ID: "soc2.a1.3.ha_failover", Criteria: "A1.3", Category: "Availability",
-		Title: "High Availability & Zero-Downtime Recovery",
-		Description: "Enable multi-manager HA and zero-downtime Blue-Green/Rolling rollouts.",
+		Title:          "High Availability & Zero-Downtime Recovery",
+		Description:    "Enable multi-manager HA and zero-downtime Blue-Green/Rolling rollouts.",
 		AutoRemediable: false, Remediation: "Enable The Senate (HA) module once 2-3 hosts are registered.",
 	}
 	if db.IsModuleHAEnabled() && activeNodeCount >= 2 {
@@ -239,8 +239,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 	// Processing Integrity (PI1.2, PI1.4)
 	pi12 := SOC2Control{
 		ID: "soc2.pi1.2.supply_chain_integrity", Criteria: "PI1.2", Category: "Processing Integrity",
-		Title: "Artifact & Image Integrity Verification",
-		Description: "Verify cryptographic signatures and block critical CVEs prior to execution.",
+		Title:          "Artifact & Image Integrity Verification",
+		Description:    "Verify cryptographic signatures and block critical CVEs prior to execution.",
 		AutoRemediable: true, Remediation: "Enable Gatekeeper Cosign signature enforcement and Critical CVE blocking.",
 	}
 	if strings.EqualFold(policy.EnforceSignatures, "enforce") && strings.EqualFold(policy.BlockCVESeverity, "critical") && keyCount > 0 {
@@ -254,8 +254,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	pi14 := SOC2Control{
 		ID: "soc2.pi1.4.output_integrity", Criteria: "PI1.4", Category: "Processing Integrity",
-		Title: "Tamper-Evident Audit & Output Integrity",
-		Description: "Cryptographically validate immutable audit trail records.",
+		Title:          "Tamper-Evident Audit & Output Integrity",
+		Description:    "Cryptographically validate immutable audit trail records.",
 		AutoRemediable: false, Remediation: "Investigate any broken audit chain hashes immediately.",
 	}
 	if chainOK {
@@ -270,8 +270,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 	// Confidentiality (C1.1, C1.2)
 	c11 := SOC2Control{
 		ID: "soc2.c1.1.secrets_protection", Criteria: "C1.1", Category: "Confidentiality",
-		Title: "Protection of Confidential Credentials & Secrets",
-		Description: "Store application secrets encrypted via AES-256-GCM / OpenBao instead of plaintext Compose.",
+		Title:          "Protection of Confidential Credentials & Secrets",
+		Description:    "Store application secrets encrypted via AES-256-GCM / OpenBao instead of plaintext Compose.",
 		AutoRemediable: false, Remediation: "Enable The Praetorian Guard (OpenBao) and migrate plaintext secrets.",
 	}
 	if db.IsModuleSecretsEnabled() && secretCount > 0 {
@@ -288,8 +288,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 
 	c12 := SOC2Control{
 		ID: "soc2.c1.2.encrypted_retention", Criteria: "C1.2", Category: "Confidentiality",
-		Title: "Encrypted Backup Retention & Disposal",
-		Description: "Enforce encrypted archival with bounded retention counts.",
+		Title:          "Encrypted Backup Retention & Disposal",
+		Description:    "Enforce encrypted archival with bounded retention counts.",
 		AutoRemediable: true, Remediation: "Enable an encrypted BackupSchedule with automated retention pruning.",
 	}
 	if encSchedCount > 0 {
@@ -304,8 +304,8 @@ func EvaluateSOC2Compliance(database *gorm.DB) SOC2Summary {
 	// Privacy (P1.1)
 	p11 := SOC2Control{
 		ID: "soc2.p1.1.data_sovereignty", Criteria: "P1.1", Category: "Privacy",
-		Title: "Zero Cluster Telemetry & On-Premise Data Sovereignty",
-		Description: "Keep all cluster payloads, secrets, logs, and user data strictly on-premise.",
+		Title:          "Zero Cluster Telemetry & On-Premise Data Sovereignty",
+		Description:    "Keep all cluster payloads, secrets, logs, and user data strictly on-premise.",
 		AutoRemediable: false, Remediation: "Maintain DO_NOT_TRACK=1 in air-gapped environments.",
 	}
 	p11.Status, p11.Score = SOC2StatusCompliant, 100

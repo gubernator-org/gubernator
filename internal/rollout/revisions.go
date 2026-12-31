@@ -42,13 +42,13 @@ type ImageDiffEntry struct {
 
 // GitDiffEntry describes a Git volume commit change between two revisions.
 type GitDiffEntry struct {
-	Service   string `json:"service"`
-	Path      string `json:"path"`
-	Repo      string `json:"repo"`
-	FromSHA   string `json:"from_sha"`
-	ToSHA     string `json:"to_sha"`
-	FromMsg   string `json:"from_msg,omitempty"`
-	ToMsg     string `json:"to_msg,omitempty"`
+	Service string `json:"service"`
+	Path    string `json:"path"`
+	Repo    string `json:"repo"`
+	FromSHA string `json:"from_sha"`
+	ToSHA   string `json:"to_sha"`
+	FromMsg string `json:"from_msg,omitempty"`
+	ToMsg   string `json:"to_msg,omitempty"`
 }
 
 // RevisionDiff summarizes changes between two StackRevisions.

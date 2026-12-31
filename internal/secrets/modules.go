@@ -22,16 +22,16 @@ var GetHARuntimeStateHook func() (bool, string)
 type ClusterModulesState struct {
 	SecretsEnabled   bool   `json:"secrets_enabled"`
 	HAEnabled        bool   `json:"ha_enabled"`
-	HARunning             bool   `json:"ha_running"`
-	HARole                string `json:"ha_role"`
-	VaultRunning          bool   `json:"vault_running"`
-	VaultURL              string `json:"vault_url"`
-	VaultDNS              string `json:"vault_dns"`
-	VaultContainerIP      string `json:"vault_container_ip"`
-	SecretCount           int64  `json:"secret_count"`
-	NodeCount             int64  `json:"node_count"`
-	HAEligible            bool   `json:"ha_eligible"`
-	HARecommended         bool   `json:"ha_recommended"`
+	HARunning        bool   `json:"ha_running"`
+	HARole           string `json:"ha_role"`
+	VaultRunning     bool   `json:"vault_running"`
+	VaultURL         string `json:"vault_url"`
+	VaultDNS         string `json:"vault_dns"`
+	VaultContainerIP string `json:"vault_container_ip"`
+	SecretCount      int64  `json:"secret_count"`
+	NodeCount        int64  `json:"node_count"`
+	HAEligible       bool   `json:"ha_eligible"`
+	HARecommended    bool   `json:"ha_recommended"`
 }
 
 func activeNodeCount() int64 {
@@ -63,16 +63,16 @@ func BuildClusterModulesState() ClusterModulesState {
 	return ClusterModulesState{
 		SecretsEnabled:   secretsEnabled,
 		HAEnabled:        db.IsModuleHAEnabled(),
-		HARunning:             haRunning,
-		HARole:                haRole,
-		VaultRunning:          vaultRunning,
-		VaultURL:              VaultIngressURL(),
-		VaultDNS:              fmt.Sprintf("%s:%s", VaultDNSName(), VaultPort),
-		VaultContainerIP:      vaultIP,
-		SecretCount:           CountSecrets(),
-		NodeCount:             nodeCount,
-		HAEligible:            nodeCount >= 2,
-		HARecommended:         nodeCount >= 3,
+		HARunning:        haRunning,
+		HARole:           haRole,
+		VaultRunning:     vaultRunning,
+		VaultURL:         VaultIngressURL(),
+		VaultDNS:         fmt.Sprintf("%s:%s", VaultDNSName(), VaultPort),
+		VaultContainerIP: vaultIP,
+		SecretCount:      CountSecrets(),
+		NodeCount:        nodeCount,
+		HAEligible:       nodeCount >= 2,
+		HARecommended:    nodeCount >= 3,
 	}
 }
 

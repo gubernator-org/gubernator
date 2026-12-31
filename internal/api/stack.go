@@ -269,9 +269,9 @@ type ComposeService struct {
 	Command        CommandVal          `yaml:"command"`     // handles both string and list formats
 	Labels         LabelsMap           `yaml:"labels"`      // handles service labels (e.g. gbnt.slo.*, gbnt.unikernel.*)
 	Healthcheck    *ComposeHealthcheck `yaml:"healthcheck"` // Standard Compose healthcheck block
-	Cpus           FlexString        `yaml:"cpus"`
-	MemLimit       FlexString        `yaml:"mem_limit"`
-	MemReservation FlexString        `yaml:"mem_reservation"`
+	Cpus           FlexString          `yaml:"cpus"`
+	MemLimit       FlexString          `yaml:"mem_limit"`
+	MemReservation FlexString          `yaml:"mem_reservation"`
 	Deploy         struct {
 		Replicas  int       `yaml:"replicas"`
 		Labels    LabelsMap `yaml:"labels"`
