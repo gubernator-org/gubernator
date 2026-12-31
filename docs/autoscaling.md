@@ -46,7 +46,7 @@ flowchart TD
 ```
 
 1. **Passive & Non-Intrusive:** If `gbnt.autoscaling.enable` is omitted or `false`, autoscaling is completely disabled and services operate with static `desired_replicas`.
-2. **Real-Time Telemetry:** Metrics are gathered directly from Prometheus (`container_gpu_utilization`, `DCGM_FI_DEV_GPU_UTIL`, or `container_cpu_usage_seconds_total`) with automated fallbacks to local Docker engine telemetry.
+2. **Real-Time Telemetry:** Metrics are gathered directly from Prometheus (`container_gpu_utilization`, `DCGM_FI_DEV_GPU_UTIL`, or `container_cpu_usage_seconds_total`). CPU is read from the service's own containers; when there is no sample (for example Prometheus is not installed or unreachable), the service is not scaled on metrics, although it is still raised to `gbnt.autoscaling.min`.
 3. **Hardware Affinity Filter:** The scheduler inspects the Centurions' detected hardware (`docker.NodeHasGPU`). GPU-scaled services in cluster mode will **never** be scheduled onto CPU-only nodes.
 4. **Single-Host Containment:** Services pinned to a single host (`gbnt.placement.strategy: single-host` or `node.hostname == ...`) are strictly constrained to that node, ensuring atomic stack cohesion.
 
