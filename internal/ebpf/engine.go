@@ -20,6 +20,7 @@ type Engine struct {
 	Forensics     *ForensicsManager
 	running       bool
 	stopCh        chan struct{}
+	background    sync.WaitGroup // goroutines started by Start, see Stop
 	mu            sync.Mutex
 	simulating    bool
 	simulateUntil time.Time
@@ -68,25 +69,29 @@ func (e *Engine) Start() {
 
 	// Initial endpoint refresh & asynchronous multi-node kernel/attack-surface scan
 	e.Probe.RefreshEndpoints()
-	go e.Collector.CollectAll(e.Probe, e.IDS)
+	e.background.Go(func() { e.Collector.CollectAll(e.Probe, e.IDS) })
 
 	// Populate initial baseline flows only when synthetic pulse is active
 	if e.Probe.IsSyntheticPulse() {
 		e.generateBaselineFlows()
 	}
 
-	go e.runLoop()
+	e.background.Go(e.runLoop)
 }
 
-// Stop terminates background collection.
+// Stop terminates background collection and waits for it to finish, so that nothing
+// reads the database after it returns.
 func (e *Engine) Stop() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if !e.running {
+		e.mu.Unlock()
 		return
 	}
 	e.running = false
 	close(e.stopCh)
+	e.mu.Unlock() // the loop takes this lock, so it must be free while waiting
+
+	e.background.Wait()
 }
 
 // runLoop executes the periodic endpoint discovery, socket polling, multi-node telemetry, and optional pulse.
@@ -107,7 +112,7 @@ func (e *Engine) runLoop() {
 			e.Probe.InspectLinuxSockets()
 			e.Probe.InspectLinuxInterfaces()
 		case <-multiNodeTicker.C:
-			go e.Collector.CollectAll(e.Probe, e.IDS)
+			e.background.Go(func() { e.Collector.CollectAll(e.Probe, e.IDS) })
 		case <-flowTicker.C:
 			if e.Probe.IsSyntheticPulse() || e.isSimulating() {
 				e.generateActivePulse()
