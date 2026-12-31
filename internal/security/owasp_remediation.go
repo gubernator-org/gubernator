@@ -31,8 +31,46 @@ type OWASPComposeHardenResult struct {
 	BeforeScore    float64            `json:"before_score"`
 	AfterScore     float64            `json:"after_score"`
 	ChangesApplied []string           `json:"changes_applied"`
+	Warnings       []string           `json:"warnings,omitempty"`
 	HardenedYAML   string             `json:"hardened_yaml"`
 	AuditResult    ComposeOWASPResult `json:"audit_result"`
+}
+
+// requiresRootEntrypoint identifies official images whose default entrypoint needs root or
+// privileged capabilities (e.g. chown or binding port 80) during startup, so auto-hardening
+// can warn instead of generating a Compose file that fails to boot.
+func requiresRootEntrypoint(image string) (bool, string) {
+	ref := strings.ToLower(strings.TrimSpace(image))
+	if ref == "" {
+		return false, ""
+	}
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
+		ref = ref[:i]
+	}
+	if strings.Contains(ref, "unprivileged") || strings.Contains(ref, "rootless") || strings.Contains(ref, "nonroot") ||
+		strings.HasPrefix(ref, "bitnami/") || strings.HasPrefix(ref, "cgr.dev/") || strings.HasPrefix(ref, "chainguard/") {
+		return false, ""
+	}
+	// Strip :tag after the last '/' so registry ports like localhost:5000/app stay intact.
+	lastSlash := strings.LastIndexByte(ref, '/')
+	repo := ref
+	if lastSlash >= 0 {
+		repo = ref[lastSlash+1:]
+	}
+	if i := strings.IndexByte(repo, ':'); i >= 0 {
+		repo = repo[:i]
+	}
+
+	switch repo {
+	case "postgres", "postgis", "timescaledb", "mysql", "mariadb", "mongo", "percona":
+		return true, "official database entrypoint requires root/CHOWN to initialize data directories"
+	case "nginx", "httpd", "apache", "openresty", "haproxy":
+		return true, "official web server entrypoint requires root/capabilities; consider an unprivileged image such as nginxinc/nginx-unprivileged"
+	case "redis", "valkey", "rabbitmq", "elasticsearch", "opensearch", "cassandra":
+		return true, "official entrypoint requires root/capabilities to initialize directories"
+	default:
+		return false, ""
+	}
 }
 
 // RemediateOWASPControl executes a real, auditable cluster remediation for a specific OWASP control ID.
@@ -286,6 +324,7 @@ func HardenComposeOWASP(rawCompose string) (*OWASPComposeHardenResult, error) {
 	}
 
 	changes := make([]string, 0)
+	warnings := make([]string, 0)
 	servicesRaw, ok := doc["services"].(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("no 'services' block found in Compose file")
@@ -301,6 +340,8 @@ func HardenComposeOWASP(rawCompose string) (*OWASPComposeHardenResult, error) {
 		if !ok {
 			continue
 		}
+		img, _ := svc["image"].(string)
+		needsRoot, rootReason := requiresRootEntrypoint(img)
 
 		// D01: Remove privileged: true
 		if priv, ok := svc["privileged"].(bool); ok && priv {
@@ -318,8 +359,14 @@ func HardenComposeOWASP(rawCompose string) (*OWASPComposeHardenResult, error) {
 			}
 		}
 		if !hasCapDrop {
-			svc["cap_drop"] = []string{"ALL"}
-			changes = append(changes, fmt.Sprintf("[%s] Added `cap_drop: [ALL]` (D01)", svcName))
+			if needsRoot {
+				msg := fmt.Sprintf("[%s] Skipped cap_drop: [ALL] for %q (%s) — configure manually if compatible (D01)", svcName, img, rootReason)
+				warnings = append(warnings, msg)
+				changes = append(changes, msg)
+			} else {
+				svc["cap_drop"] = []string{"ALL"}
+				changes = append(changes, fmt.Sprintf("[%s] Added `cap_drop: [ALL]` (D01)", svcName))
+			}
 		}
 
 		// D01: Ensure security_opt: [no-new-privileges:true]
@@ -392,8 +439,14 @@ func HardenComposeOWASP(rawCompose string) (*OWASPComposeHardenResult, error) {
 
 		// D06: Ensure non-root user
 		if _, hasUser := svc["user"]; !hasUser {
-			svc["user"] = "10001:10001"
-			changes = append(changes, fmt.Sprintf("[%s] Added non-root `user: \"10001:10001\"` (D06)", svcName))
+			if needsRoot {
+				msg := fmt.Sprintf("[%s] Skipped user: \"10001:10001\" for %q (%s) — configure a non-root user or rootless image manually (D06)", svcName, img, rootReason)
+				warnings = append(warnings, msg)
+				changes = append(changes, msg)
+			} else {
+				svc["user"] = "10001:10001"
+				changes = append(changes, fmt.Sprintf("[%s] Added non-root `user: \"10001:10001\"` (D06)", svcName))
+			}
 		}
 
 		// D07: Ensure deploy.resources.limits
@@ -453,6 +506,7 @@ func HardenComposeOWASP(rawCompose string) (*OWASPComposeHardenResult, error) {
 		BeforeScore:    before.Score,
 		AfterScore:     after.Score,
 		ChangesApplied: changes,
+		Warnings:       warnings,
 		HardenedYAML:   hardenedStr,
 		AuditResult:    after,
 	}, nil

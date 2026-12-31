@@ -1,10 +1,13 @@
 package security
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/gubernator-org/gubernator/internal/auth"
 	"github.com/gubernator-org/gubernator/internal/caddy"
@@ -193,7 +196,7 @@ func TestOWASPAutoRemediationAndComposeHardening(t *testing.T) {
 	insecure := `
 services:
   api:
-    image: nginx:1.27-alpine
+    image: myapp:1.0
     privileged: true
     network_mode: host
     ports:
@@ -212,5 +215,65 @@ services:
 	}
 	if !strings.Contains(hardened.HardenedYAML, "${DB_PASSWORD}") || strings.Contains(hardened.HardenedYAML, "privileged") {
 		t.Fatalf("expected secrets externalized and privileged removed, got:\n%s", hardened.HardenedYAML)
+	}
+}
+
+func TestHardenComposeOWASPSkipsRootDependentImages(t *testing.T) {
+	compose := `
+services:
+  db:
+    image: postgres:16
+    ports:
+      - "5432:5432"
+  proxy:
+    image: nginx:1.27-alpine
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+  app:
+    image: myapp:1.0
+`
+	hardened, err := HardenComposeOWASP(compose)
+	if err != nil || !hardened.Success {
+		t.Fatalf("HardenComposeOWASP failed: err=%v res=%+v", err, hardened)
+	}
+
+	var doc struct {
+		Services map[string]map[string]interface{} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(hardened.HardenedYAML), &doc); err != nil {
+		t.Fatalf("unmarshal hardened yaml: %v", err)
+	}
+
+	for _, rootSvc := range []string{"db", "proxy"} {
+		svc := doc.Services[rootSvc]
+		if _, hasUser := svc["user"]; hasUser {
+			t.Errorf("service %q should not have forced user: %+v", rootSvc, svc)
+		}
+		if _, hasCapDrop := svc["cap_drop"]; hasCapDrop {
+			t.Errorf("service %q should not have forced cap_drop: %+v", rootSvc, svc)
+		}
+		secOpts, _ := svc["security_opt"].([]interface{})
+		if len(secOpts) == 0 || !strings.Contains(fmt.Sprint(secOpts), "no-new-privileges") {
+			t.Errorf("service %q should still get no-new-privileges, got %+v", rootSvc, svc["security_opt"])
+		}
+		if deploy, ok := svc["deploy"].(map[string]interface{}); !ok || deploy["resources"] == nil {
+			t.Errorf("service %q should still get resource limits, got %+v", rootSvc, svc["deploy"])
+		}
+	}
+	if ports := fmt.Sprint(doc.Services["db"]["ports"]); !strings.Contains(ports, "127.0.0.1:5432:5432") {
+		t.Errorf("expected postgres port bound to loopback, got %s", ports)
+	}
+	if len(hardened.Warnings) != 4 {
+		t.Errorf("expected 4 warnings (cap_drop + user for db and proxy), got %d: %v", len(hardened.Warnings), hardened.Warnings)
+	}
+
+	for _, safeSvc := range []string{"web", "app"} {
+		svc := doc.Services[safeSvc]
+		if svc["user"] != "10001:10001" {
+			t.Errorf("service %q should get user 10001:10001, got %+v", safeSvc, svc["user"])
+		}
+		if !strings.Contains(fmt.Sprint(svc["cap_drop"]), "ALL") {
+			t.Errorf("service %q should get cap_drop ALL, got %+v", safeSvc, svc["cap_drop"])
+		}
 	}
 }
