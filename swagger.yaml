@@ -1,0 +1,3298 @@
+basePath: /
+definitions:
+  api.AddNodeRequest:
+    properties:
+      enableUnikernel:
+        type: boolean
+      host:
+        type: string
+      password:
+        type: string
+      user:
+        type: string
+    required:
+    - host
+    - password
+    - user
+    type: object
+  api.HeartbeatRequest:
+    properties:
+      caddy_status:
+        type: string
+      caddyfile:
+        type: string
+      id:
+        type: string
+      runtime_labels:
+        additionalProperties:
+          type: string
+        type: object
+    required:
+    - id
+    type: object
+  api.JoinRequest:
+    properties:
+      caddy_status:
+        type: string
+      caddyfile:
+        type: string
+      id:
+        type: string
+      ip:
+        type: string
+      labels:
+        additionalProperties:
+          type: string
+        type: object
+      token:
+        type: string
+    required:
+    - id
+    - ip
+    - token
+    type: object
+  api.NodeAvailabilityRequest:
+    properties:
+      availability:
+        description: '"active", "pause", "drain"'
+        type: string
+    required:
+    - availability
+    type: object
+  api.NodeLabelsRequest:
+    properties:
+      labels:
+        additionalProperties:
+          type: string
+        type: object
+    required:
+    - labels
+    type: object
+  api.NodeListResponse:
+    properties:
+      nodes:
+        items:
+          $ref: '#/definitions/db.Node'
+        type: array
+    type: object
+  api.NodeRoleRequest:
+    properties:
+      role:
+        description: '"worker" or "manager"'
+        type: string
+    required:
+    - role
+    type: object
+  api.SLOCorrelationEvent:
+    properties:
+      burn_rate:
+        type: number
+      description:
+        type: string
+      service_name:
+        type: string
+      stack_name:
+        type: string
+      timestamp:
+        type: string
+      type:
+        description: '"deployment", "scaling", "restart"'
+        type: string
+    type: object
+  api.SLOEditRequest:
+    properties:
+      enable:
+        type: boolean
+      error_query:
+        type: string
+      indicator:
+        type: string
+      journey:
+        type: string
+      latency_threshold:
+        type: string
+      service_id:
+        type: string
+      target:
+        type: number
+      template:
+        type: string
+      total_query:
+        type: string
+      window:
+        type: string
+    required:
+    - service_id
+    type: object
+  api.SLOHistoryPoint:
+    properties:
+      budget_remaining:
+        type: number
+      burn_rate:
+        type: number
+      timestamp:
+        type: string
+    type: object
+  api.SLOItem:
+    properties:
+      burn_rate:
+        type: number
+      error_budget_remaining:
+        type: number
+      error_query:
+        type: string
+      indicator:
+        type: string
+      journey:
+        type: string
+      latency_threshold:
+        type: string
+      service_id:
+        type: string
+      service_name:
+        type: string
+      stack_id:
+        type: string
+      status:
+        description: '"healthy", "warning", "exhausted", "no_data"'
+        type: string
+      target:
+        type: number
+      template:
+        type: string
+      total_query:
+        type: string
+      window:
+        type: string
+    type: object
+  api.SLOREDMetrics:
+    properties:
+      error_rps:
+        type: number
+      p99_latency_ms:
+        type: number
+      rps:
+        type: number
+    type: object
+  api.SLOValidateRequest:
+    properties:
+      compose_raw:
+        type: string
+    required:
+    - compose_raw
+    type: object
+  api.SLOValidationItem:
+    properties:
+      backtest_details:
+        type: string
+      backtest_status:
+        description: '"passed", "warning", "no_data"'
+        type: string
+      error:
+        type: string
+      error_query:
+        type: string
+      service_name:
+        type: string
+      target:
+        type: number
+      template:
+        type: string
+      total_query:
+        type: string
+      valid:
+        type: boolean
+      window:
+        type: string
+    type: object
+  api.ScaleRequest:
+    properties:
+      replicas:
+        minimum: 1
+        type: integer
+    type: object
+  api.StackDeployRequest:
+    properties:
+      auto_remap_ports:
+        description: Automatically remap conflicting host ports to suggested free
+          ports
+        type: boolean
+      compose_raw:
+        type: string
+      force:
+        description: Bypass port conflict verification
+        type: boolean
+      name:
+        description: Optional if provided in compose file
+        type: string
+      runtime:
+        description: Optional explicit stack runtime ("docker", "unikernel", "hybrid")
+        type: string
+      target_node:
+        type: string
+    required:
+    - compose_raw
+    type: object
+  api.TaskResponse:
+    properties:
+      tasks:
+        items:
+          $ref: '#/definitions/api.TaskWithImage'
+        type: array
+    type: object
+  api.TaskStatusRequest:
+    properties:
+      container_ip:
+        type: string
+      container_name:
+        type: string
+      error:
+        type: string
+      status:
+        type: string
+    required:
+    - status
+    type: object
+  api.TaskWithImage:
+    properties:
+      command:
+        type: string
+      constraints:
+        items:
+          type: string
+        type: array
+      dns:
+        items:
+          type: string
+        type: array
+      dns_search:
+        items:
+          type: string
+        type: array
+      env:
+        items:
+          type: string
+        type: array
+      healthcheck:
+        $ref: '#/definitions/db.HealthcheckConfig'
+      image:
+        type: string
+      options:
+        $ref: '#/definitions/db.ContainerOptions'
+      ports:
+        items:
+          type: string
+        type: array
+      runtime:
+        type: string
+      task:
+        $ref: '#/definitions/db.Task'
+      unikernel_config:
+        $ref: '#/definitions/db.UnikernelConfig'
+      volume_overrides:
+        additionalProperties:
+          type: string
+        type: object
+      volumes:
+        items:
+          type: string
+        type: array
+    type: object
+  api.UpdateConfigRequest:
+    properties:
+      config:
+        type: string
+    type: object
+  api.UserJourney:
+    properties:
+      avg_error_budget:
+        type: number
+      bottleneck_budget:
+        type: number
+      bottleneck_service:
+        type: string
+      composite_target:
+        type: number
+      name:
+        type: string
+      services:
+        items:
+          $ref: '#/definitions/api.SLOItem'
+        type: array
+      status:
+        type: string
+    type: object
+  db.ContainerOptions:
+    properties:
+      cap_drop:
+        items:
+          type: string
+        type: array
+      entrypoint:
+        description: list form, used as is
+        items:
+          type: string
+        type: array
+      entrypoint_line:
+        description: string form, split like command
+        type: string
+      extra_hosts:
+        description: '"host:ip"'
+        items:
+          type: string
+        type: array
+      hostname:
+        type: string
+      init:
+        type: boolean
+      no_new_privileges:
+        type: boolean
+      read_only:
+        type: boolean
+      reset_entrypoint:
+        type: boolean
+      shm_size:
+        type: string
+      stdin_open:
+        type: boolean
+      stop_signal:
+        type: string
+      stop_timeout_seconds:
+        type: integer
+      sysctls:
+        description: '"key=value"'
+        items:
+          type: string
+        type: array
+      tmpfs:
+        items:
+          type: string
+        type: array
+      tty:
+        type: boolean
+      ulimits:
+        description: '"name=soft:hard"'
+        items:
+          type: string
+        type: array
+      user:
+        type: string
+      working_dir:
+        type: string
+    type: object
+  db.HealthcheckConfig:
+    properties:
+      disable:
+        type: boolean
+      interval:
+        type: string
+      retries:
+        type: integer
+      start_period:
+        type: string
+      test:
+        items:
+          type: string
+        type: array
+      timeout:
+        type: string
+    type: object
+  db.Node:
+    properties:
+      auth_mismatch:
+        type: boolean
+      caddy_status:
+        type: string
+      caddyfile:
+        type: string
+      cpu_percent:
+        type: number
+      created_at:
+        type: string
+      disk_free_bytes:
+        type: integer
+      disk_percent:
+        type: number
+      disk_total_bytes:
+        type: integer
+      disk_used_bytes:
+        type: integer
+      id:
+        type: string
+      ip:
+        type: string
+      labels:
+        additionalProperties:
+          type: string
+        description: Parsed labels for the application
+        type: object
+      mem_percent:
+        type: number
+      mem_total_bytes:
+        type: integer
+      mem_used_bytes:
+        type: integer
+      net_bps:
+        type: number
+      role:
+        description: e.g., "manager", "worker"
+        type: string
+      status:
+        description: e.g., "active", "down", "drain"
+        type: string
+      updated_at:
+        type: string
+    type: object
+  db.Service:
+    properties:
+      command:
+        type: string
+      constraints:
+        items:
+          type: string
+        type: array
+      cpu_limit:
+        type: string
+      cpu_reservation:
+        type: string
+      created_at:
+        type: string
+      desired_replicas:
+        type: integer
+      dns:
+        description: e.g. ["192.168.252.39"]
+        items:
+          type: string
+        type: array
+      dns_search:
+        description: e.g. ["gbnt.local", "gbnt"]
+        items:
+          type: string
+        type: array
+      env:
+        description: e.g. ["FOO=bar"]
+        items:
+          type: string
+        type: array
+      healthcheck:
+        $ref: '#/definitions/db.HealthcheckConfig'
+      id:
+        type: string
+      image:
+        type: string
+      memory_limit:
+        type: string
+      memory_reservation:
+        type: string
+      name:
+        type: string
+      options:
+        $ref: '#/definitions/db.ContainerOptions'
+      ports:
+        description: e.g. ["8080:80", "443:443"]
+        items:
+          type: string
+        type: array
+      runtime:
+        type: string
+      stack_id:
+        type: string
+      unikernel_config:
+        $ref: '#/definitions/db.UnikernelConfig'
+      updated_at:
+        type: string
+      volumes:
+        description: e.g. ["/host:/container"]
+        items:
+          type: string
+        type: array
+    type: object
+  db.Stack:
+    properties:
+      active_slot:
+        description: '"blue", "green", or ""'
+        type: string
+      created_at:
+        type: string
+      current_revision:
+        type: integer
+      git_compose_auth:
+        type: string
+      git_compose_branch:
+        type: string
+      git_compose_commit:
+        type: string
+      git_compose_path:
+        type: string
+      git_compose_repo:
+        type: string
+      id:
+        type: string
+      latest_revision:
+        type: integer
+      name:
+        type: string
+      node_id:
+        description: Host/Centurion where this stack is deployed
+        type: string
+      preview_host:
+        type: string
+      raw_compose_file:
+        type: string
+      rollout_message:
+        type: string
+      rollout_status:
+        type: string
+      runtime:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  db.Task:
+    properties:
+      container_ip:
+        type: string
+      container_name:
+        type: string
+      cpu_limit:
+        type: string
+      cpu_percent:
+        type: number
+      cpu_reservation:
+        type: string
+      created_at:
+        type: string
+      error:
+        type: string
+      id:
+        type: string
+      mem_used_bytes:
+        type: integer
+      memory_limit:
+        type: string
+      memory_reservation:
+        type: string
+      node_id:
+        type: string
+      revision:
+        type: integer
+      runtime:
+        type: string
+      service_id:
+        type: string
+      slot:
+        description: '"blue", "green", ""'
+        type: string
+      status:
+        description: '"pending", "running", "dead"'
+        type: string
+      traffic_state:
+        description: '"serving", "verifying", "preview", "draining", "standby"'
+        type: string
+      updated_at:
+        type: string
+    type: object
+  db.UnikernelConfig:
+    properties:
+      arch:
+        description: '"x86_64", "arm64"'
+        type: string
+      args:
+        description: extra kernel/app boot args
+        items:
+          type: string
+        type: array
+      driver:
+        description: default "kraft"
+        type: string
+      initrd:
+        description: optional initrd/cpio path
+        type: string
+      kernel:
+        description: optional explicit kernel image path
+        type: string
+      kvm:
+        description: '"auto", "true", "false"'
+        type: string
+      memory:
+        description: e.g. "256M", "512M"
+        type: string
+      network_mode:
+        description: '"bridge", "tap", "user"'
+        type: string
+      platform:
+        description: '"qemu", "fc" (firecracker), "xen"'
+        type: string
+      rootfs_type:
+        description: '"initrd", "9pfs", "virtiofs", "erofs"'
+        type: string
+      vcpus:
+        description: default 1
+        type: integer
+    type: object
+  ebpf.AlertSeverity:
+    enum:
+    - critical
+    - high
+    - medium
+    - low
+    type: string
+    x-enum-varnames:
+    - SeverityCritical
+    - SeverityHigh
+    - SeverityMedium
+    - SeverityLow
+  ebpf.AttackSurfaceEntry:
+    properties:
+      bind_address:
+        type: string
+      container_name:
+        type: string
+      declared_in_compose:
+        type: boolean
+      exposure:
+        description: '"public_0.0.0.0", "cluster_lan", "loopback"'
+        type: string
+      id:
+        type: string
+      is_raw_socket:
+        type: boolean
+      is_shadow:
+        type: boolean
+      last_seen:
+        type: string
+      node_host:
+        type: string
+      node_ip:
+        type: string
+      pid:
+        type: integer
+      port:
+        type: integer
+      process_name:
+        type: string
+      protocol:
+        description: TCP, UDP, RAW
+        type: string
+      risk_level:
+        description: '"critical", "high", "medium", "low"'
+        type: string
+      risk_reason:
+        type: string
+    type: object
+  ebpf.Flow:
+    properties:
+      anomaly_tags:
+        items:
+          type: string
+        type: array
+      bytes_received:
+        type: integer
+      bytes_sent:
+        type: integer
+      dest_id:
+        type: string
+      dest_ip:
+        type: string
+      dest_name:
+        type: string
+      dest_port:
+        type: integer
+      drops:
+        type: integer
+      id:
+        type: string
+      latency_ms:
+        type: number
+      method:
+        type: string
+      mitre_technique:
+        type: string
+      node_host:
+        type: string
+      path:
+        type: string
+      pid:
+        type: integer
+      process_name:
+        type: string
+      protocol:
+        description: '"HTTP", "gRPC", "DNS", "TCP", "UDP", "REDIS", "POSTGRES"'
+        type: string
+      retransmits:
+        type: integer
+      source_id:
+        type: string
+      source_ip:
+        type: string
+      source_name:
+        type: string
+      source_port:
+        type: integer
+      status:
+        $ref: '#/definitions/ebpf.FlowStatus'
+      status_code:
+        type: integer
+      synthetic:
+        type: boolean
+      throughput_bps:
+        type: number
+      timestamp:
+        type: string
+      trace_id:
+        type: string
+      uid:
+        type: integer
+    type: object
+  ebpf.FlowStatus:
+    enum:
+    - healthy
+    - warning
+    - error
+    type: string
+    x-enum-comments:
+      FlowStatusError: 5xx HTTP, TCP drops, resets
+      FlowStatusHealthy: 2xx HTTP, TCP established, no drops
+      FlowStatusWarning: 4xx HTTP, high RTT (>200ms)
+    x-enum-descriptions:
+    - 2xx HTTP, TCP established, no drops
+    - 4xx HTTP, high RTT (>200ms)
+    - 5xx HTTP, TCP drops, resets
+    x-enum-varnames:
+    - FlowStatusHealthy
+    - FlowStatusWarning
+    - FlowStatusError
+  ebpf.InterfaceStats:
+    properties:
+      name:
+        type: string
+      node_host:
+        type: string
+      rx_bytes:
+        type: integer
+      rx_drops:
+        type: integer
+      rx_errors:
+        type: integer
+      rx_packets:
+        type: integer
+      tx_bytes:
+        type: integer
+      tx_drops:
+        type: integer
+      tx_errors:
+        type: integer
+      tx_packets:
+        type: integer
+    type: object
+  ebpf.NetworkStats:
+    properties:
+      active_alerts:
+        type: integer
+      active_flows:
+        type: integer
+      active_probes:
+        type: integer
+      attack_surface_risk:
+        type: integer
+      baseline_edges:
+        type: integer
+      baseline_locked:
+        type: boolean
+      bytes_per_sec:
+        type: number
+      critical_alerts:
+        type: integer
+      dropped_packets:
+        type: integer
+      ebpf_supported:
+        type: boolean
+      interfaces:
+        items:
+          $ref: '#/definitions/ebpf.InterfaceStats'
+        type: array
+      kernel_version:
+        type: string
+      mode:
+        description: '"kernel", "emulation", or "fallback"'
+        type: string
+      node_snapshots:
+        items:
+          $ref: '#/definitions/ebpf.NodeTelemetry'
+        type: array
+      nodes_monitored:
+        type: integer
+      packets_per_sec:
+        type: number
+      probes_list:
+        items:
+          type: string
+        type: array
+      protocol_counts:
+        additionalProperties:
+          type: integer
+        type: object
+      quarantined_count:
+        type: integer
+      status_counts:
+        additionalProperties:
+          type: integer
+        type: object
+      synthetic_pulse:
+        type: boolean
+      total_flows:
+        type: integer
+    type: object
+  ebpf.NetworkTopology:
+    properties:
+      edges:
+        items:
+          $ref: '#/definitions/ebpf.TopologyEdge'
+        type: array
+      nodes:
+        items:
+          $ref: '#/definitions/ebpf.TopologyNode'
+        type: array
+      updated_at:
+        type: string
+    type: object
+  ebpf.NodeTelemetry:
+    properties:
+      active_sockets:
+        type: integer
+      dns_latency_ms:
+        type: number
+      ebpf_supported:
+        type: boolean
+      error:
+        type: string
+      interfaces:
+        items:
+          $ref: '#/definitions/ebpf.InterfaceStats'
+        type: array
+      kernel_version:
+        type: string
+      last_collected:
+        type: string
+      listening_ports:
+        type: integer
+      max_fds:
+        type: integer
+      node_id:
+        type: string
+      node_ip:
+        type: string
+      open_fds:
+        type: integer
+      packet_drops:
+        type: integer
+      role:
+        type: string
+      status:
+        description: '"online", "degraded", "unreachable"'
+        type: string
+      storage_io_lat_ms:
+        type: number
+      syn_drops:
+        type: integer
+      tcp_retransmits:
+        type: integer
+    type: object
+  ebpf.PCAPCapture:
+    properties:
+      container_name:
+        type: string
+      created_at:
+        type: string
+      duration_s:
+        type: integer
+      error:
+        type: string
+      file_path:
+        type: string
+      filter:
+        type: string
+      id:
+        type: string
+      node_host:
+        type: string
+      node_ip:
+        type: string
+      packet_count:
+        type: integer
+      protocol_breakdown:
+        additionalProperties:
+          type: integer
+        type: object
+      size_bytes:
+        type: integer
+      source:
+        description: '"kernel_tcpdump" or "ebpf_flow_synthesized"'
+        type: string
+      status:
+        description: '"running", "completed", "failed"'
+        type: string
+      summary_lines:
+        items:
+          type: string
+        type: array
+    type: object
+  ebpf.PCAPCaptureRequest:
+    properties:
+      container_name:
+        type: string
+      duration_s:
+        description: 5..60 seconds
+        type: integer
+      filter:
+        description: BPF expression e.g. "tcp port 443" or "host 172.18.0.5"
+        type: string
+      node_host:
+        type: string
+    type: object
+  ebpf.ProcessSocketEntry:
+    properties:
+      command_line:
+        type: string
+      container_name:
+        type: string
+      local_addr:
+        type: string
+      node_host:
+        type: string
+      node_ip:
+        type: string
+      observed_at:
+        type: string
+      pid:
+        type: integer
+      process_name:
+        type: string
+      protocol:
+        type: string
+      remote_addr:
+        type: string
+      state:
+        type: string
+      suspicion_note:
+        type: string
+      suspicious:
+        type: boolean
+      uid:
+        type: integer
+      user_name:
+        type: string
+    type: object
+  ebpf.PurpleTeamRun:
+    properties:
+      alert_ids:
+        items:
+          type: string
+        type: array
+      alerts_triggered:
+        type: integer
+      completed_at:
+        type: string
+      detected:
+        type: boolean
+      id:
+        type: string
+      mitre_tactic:
+        type: string
+      mitre_technique:
+        type: string
+      mttd_ms:
+        type: number
+      scenario_id:
+        type: string
+      scenario_name:
+        type: string
+      score:
+        description: 0-100
+        type: integer
+      siem_logged:
+        type: boolean
+      started_at:
+        type: string
+      steps:
+        items:
+          $ref: '#/definitions/ebpf.PurpleTeamStep'
+        type: array
+      target_container:
+        type: string
+      target_node:
+        type: string
+    type: object
+  ebpf.PurpleTeamRunRequest:
+    properties:
+      scenario_id:
+        type: string
+      target_container:
+        type: string
+      target_node:
+        type: string
+    required:
+    - scenario_id
+    type: object
+  ebpf.PurpleTeamStep:
+    properties:
+      detail:
+        type: string
+      duration_ms:
+        type: number
+      name:
+        type: string
+      status:
+        description: '"passed", "detected", "failed"'
+        type: string
+    type: object
+  ebpf.QuarantineRecord:
+    properties:
+      alert_id:
+        type: string
+      container_ip:
+        type: string
+      container_name:
+        type: string
+      details:
+        type: string
+      id:
+        type: string
+      method:
+        description: '"docker_disconnect", "iptables_drop", "simulated"'
+        type: string
+      node_host:
+        type: string
+      node_ip:
+        type: string
+      preserved_forensics:
+        type: boolean
+      previous_networks:
+        items:
+          type: string
+        type: array
+      quarantined_at:
+        type: string
+      quarantined_by:
+        type: string
+      reason:
+        type: string
+      released_at:
+        type: string
+      status:
+        description: '"active", "released"'
+        type: string
+    type: object
+  ebpf.QuarantineRequest:
+    properties:
+      alert_id:
+        type: string
+      container_ip:
+        type: string
+      container_name:
+        type: string
+      node_host:
+        type: string
+      reason:
+        type: string
+    required:
+    - container_name
+    type: object
+  ebpf.SecurityAlert:
+    properties:
+      category:
+        description: reverse_shell, container_escape, port_scan, lateral_movement,
+          c2_beaconing, dns_exfiltration, cryptojacking, zero_trust_drift, shadow_port
+        type: string
+      command_line:
+        type: string
+      compliance_refs:
+        description: ENS op.mon.2, NIS2 Art.21, DORA, ISO27001
+        items:
+          type: string
+        type: array
+      container_name:
+        type: string
+      description:
+        type: string
+      dest_ip:
+        type: string
+      dest_port:
+        type: integer
+      detection_ms:
+        type: number
+      evidence:
+        additionalProperties:
+          type: string
+        type: object
+      id:
+        type: string
+      mitre_tactic:
+        type: string
+      mitre_technique:
+        type: string
+      node_host:
+        type: string
+      pid:
+        type: integer
+      process_name:
+        type: string
+      severity:
+        $ref: '#/definitions/ebpf.AlertSeverity'
+      siem_logged:
+        type: boolean
+      simulated:
+        type: boolean
+      source_ip:
+        type: string
+      status:
+        description: '"open", "acknowledged", "mitigated"'
+        type: string
+      timestamp:
+        type: string
+      title:
+        type: string
+      uid:
+        type: integer
+    type: object
+  ebpf.SimulationProfile:
+    properties:
+      duration_s:
+        description: duration in seconds
+        type: integer
+      error_pct:
+        description: percentage of error flows (0-100)
+        type: number
+      pattern:
+        description: '"normal", "burst", "errors", "mixed"'
+        type: string
+      rate:
+        description: events per second
+        type: integer
+    type: object
+  ebpf.TelemetryModeRequest:
+    properties:
+      synthetic_pulse:
+        type: boolean
+      trigger_scan:
+        type: boolean
+    type: object
+  ebpf.TopologyEdge:
+    properties:
+      active_flows:
+        type: integer
+      drift:
+        type: boolean
+      error_rate:
+        type: number
+      id:
+        type: string
+      last_seen:
+        type: string
+      protocol:
+        type: string
+      rtt_ms:
+        type: number
+      source_id:
+        type: string
+      status:
+        $ref: '#/definitions/ebpf.FlowStatus'
+      target_id:
+        type: string
+      throughput_bps:
+        type: number
+      trace_id:
+        type: string
+    type: object
+  ebpf.TopologyNode:
+    properties:
+      active_flows:
+        type: integer
+      alert_count:
+        type: integer
+      cpu_percent:
+        type: number
+      error_rate:
+        type: number
+      id:
+        type: string
+      inbound_bps:
+        type: number
+      ip:
+        type: string
+      mem_percent:
+        type: number
+      name:
+        type: string
+      node_host:
+        type: string
+      outbound_bps:
+        type: number
+      quarantined:
+        type: boolean
+      stack:
+        type: string
+      status:
+        description: '"running", "unhealthy", "stopped", "quarantined"'
+        type: string
+      type:
+        description: '"container", "ingress", "database", "dns", "external", "host"'
+        type: string
+    type: object
+  ebpf.ZeroTrustBaseline:
+    properties:
+      drift_count:
+        type: integer
+      iptables_policy:
+        type: string
+      locked:
+        type: boolean
+      locked_at:
+        type: string
+      nftables_policy:
+        type: string
+      rules:
+        items:
+          $ref: '#/definitions/ebpf.ZeroTrustRule'
+        type: array
+      total_rules:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  ebpf.ZeroTrustRule:
+    properties:
+      allowed:
+        type: boolean
+      dest_name:
+        type: string
+      dest_port:
+        type: integer
+      first_seen:
+        type: string
+      is_drift:
+        type: boolean
+      key:
+        type: string
+      last_seen:
+        type: string
+      observed_count:
+        type: integer
+      protocol:
+        type: string
+      source_name:
+        type: string
+    type: object
+  monitor.ScopeStatusResponse:
+    properties:
+      container:
+        type: string
+      enabled:
+        type: boolean
+      image:
+        type: string
+      image_id:
+        type: string
+      port:
+        type: string
+      status:
+        type: string
+      url:
+        type: string
+    type: object
+  security.ComposeOWASPFinding:
+    properties:
+      detail:
+        type: string
+      owasp_ref:
+        description: e.g. "OWASP Docker D01"
+        type: string
+      remediation:
+        type: string
+      rule_id:
+        description: D01..D08
+        type: string
+      service:
+        description: Affected compose service name
+        type: string
+      severity:
+        description: '"CRITICAL", "HIGH", "MEDIUM", "LOW"'
+        type: string
+      title:
+        type: string
+    type: object
+  security.ComposeOWASPResult:
+    properties:
+      critical_count:
+        type: integer
+      findings:
+        items:
+          $ref: '#/definitions/security.ComposeOWASPFinding'
+        type: array
+      grade:
+        type: string
+      hardening_snippet:
+        type: string
+      high_count:
+        type: integer
+      low_count:
+        type: integer
+      medium_count:
+        type: integer
+      parse_error:
+        type: string
+      score:
+        type: number
+      services_audited:
+        type: integer
+      valid:
+        type: boolean
+    type: object
+  security.DORAMeasure:
+    properties:
+      article:
+        description: Formal DORA article reference e.g. "Art. 12(1)"
+        type: string
+      description:
+        description: Short summary of requirement
+        type: string
+      evidence:
+        description: Discovered real-time cluster state
+        type: string
+      id:
+        description: e.g. "dora.art9.protection", "dora.art12.backup", "dora.art28.exit_strategy"
+        type: string
+      pillar:
+        allOf:
+        - $ref: '#/definitions/security.DORAPillar'
+        description: Pillar category
+      remediation:
+        description: Actionable prescriptive guidance
+        type: string
+      score:
+        description: 0.0 - 100.0
+        type: number
+      status:
+        allOf:
+        - $ref: '#/definitions/security.DORAStatus'
+        description: COMPLIANT, PARTIAL, NON_COMPLIANT
+      title:
+        description: Requirement name
+        type: string
+      weight:
+        description: Relative ponderation weight
+        type: number
+    type: object
+  security.DORAPillar:
+    enum:
+    - 'Pillar 1: ICT Risk Management (Arts. 5-16)'
+    - 'Pillar 2: ICT Incident Management (Arts. 17-23)'
+    - 'Pillar 3: Resilience Testing & Failover (Arts. 24-27)'
+    - 'Pillar 4: Third-Party ICT Risk & Exit Strategy (Arts. 28-44)'
+    - 'Pillar 5: Information Sharing & Reporting (Art. 45)'
+    type: string
+    x-enum-varnames:
+    - DORAPillar1RiskManagement
+    - DORAPillar2IncidentMgmt
+    - DORAPillar3ResilienceTest
+    - DORAPillar4ThirdPartyRisk
+    - DORAPillar5InformationShare
+  security.DORAReadinessLevel:
+    enum:
+    - HIGH
+    - MEDIUM
+    - BASIC
+    - INSUFFICIENT
+    type: string
+    x-enum-varnames:
+    - DORAReadinessHigh
+    - DORAReadinessMedium
+    - DORAReadinessBasic
+    - DORAReadinessInsufficient
+  security.DORAStatus:
+    enum:
+    - COMPLIANT
+    - PARTIAL
+    - NON_COMPLIANT
+    type: string
+    x-enum-varnames:
+    - DORAStatusCompliant
+    - DORAStatusPartial
+    - DORAStatusNonCompliant
+  security.DORASummary:
+    properties:
+      compliant_count:
+        type: integer
+      evaluated_at:
+        type: string
+      measures:
+        items:
+          $ref: '#/definitions/security.DORAMeasure'
+        type: array
+      non_compliant_count:
+        type: integer
+      overall_readiness:
+        $ref: '#/definitions/security.DORAReadinessLevel'
+      overall_score:
+        type: number
+      partial_count:
+        type: integer
+      pillar1_score:
+        type: number
+      pillar2_score:
+        type: number
+      pillar3_score:
+        type: number
+      pillar4_score:
+        type: number
+      pillar5_score:
+        type: number
+      standard_version:
+        type: string
+      total_measures:
+        type: integer
+    type: object
+  security.ISO27001Control:
+    properties:
+      audit:
+        description: Auditor verification procedure
+        type: string
+      description:
+        description: Control description
+        type: string
+      evidence:
+        description: Real-time discovered cluster configuration
+        type: string
+      id:
+        description: e.g. "A.5.15", "A.8.9", "A.8.24"
+        type: string
+      remediation:
+        description: Prescriptive guidance to attain 100% compliance
+        type: string
+      score:
+        description: 0.0 - 100.0
+        type: number
+      status:
+        allOf:
+        - $ref: '#/definitions/security.ISOStatus'
+        description: COMPLIANT, PARTIAL, NON_COMPLIANT
+      theme:
+        allOf:
+        - $ref: '#/definitions/security.ISOTheme'
+        description: ThemeA5Organizational or ThemeA8Technological
+      title:
+        description: Formal ISO 27001:2022 title
+        type: string
+      weight:
+        description: Relative ponderation weight
+        type: number
+    type: object
+  security.ISO27001Summary:
+    properties:
+      compliant_count:
+        type: integer
+      controls:
+        items:
+          $ref: '#/definitions/security.ISO27001Control'
+        type: array
+      evaluated_at:
+        type: string
+      non_compliant_count:
+        type: integer
+      overall_score:
+        type: number
+      partial_count:
+        type: integer
+      posture_grade:
+        description: A+, A, B, C, D
+        type: string
+      standard_version:
+        type: string
+      statement_of_applicability:
+        type: string
+      theme_a5_score:
+        type: number
+      theme_a8_score:
+        type: number
+      total_controls:
+        type: integer
+    type: object
+  security.ISOStatus:
+    enum:
+    - COMPLIANT
+    - PARTIAL
+    - NON_COMPLIANT
+    type: string
+    x-enum-varnames:
+    - ISOStatusCompliant
+    - ISOStatusPartial
+    - ISOStatusNonCompliant
+  security.ISOTheme:
+    enum:
+    - A.5 Organizational
+    - A.8 Technological
+    type: string
+    x-enum-varnames:
+    - ThemeA5Organizational
+    - ThemeA8Technological
+  security.OWASPComposeHardenResult:
+    properties:
+      after_score:
+        type: number
+      audit_result:
+        $ref: '#/definitions/security.ComposeOWASPResult'
+      before_score:
+        type: number
+      changes_applied:
+        items:
+          type: string
+        type: array
+      hardened_yaml:
+        type: string
+      success:
+        type: boolean
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
+  security.OWASPControl:
+    properties:
+      auto_fix_label:
+        description: Short CTA label for the UI button
+        type: string
+      auto_fixable:
+        description: True if Gubernator can remediate with 1 click
+        type: boolean
+      description:
+        description: Requirement summary
+        type: string
+      domain:
+        allOf:
+        - $ref: '#/definitions/security.OWASPDomain'
+        description: TOP10_WEB, API_TOP10, ASVS_L2, DOCKER_TOP10, LLM_TOP10
+      evidence:
+        description: Live discovered cluster evidence
+        type: string
+      id:
+        description: e.g. "A01:2021", "API4:2023", "ASVS-V3.5", "D05", "LLM01"
+        type: string
+      reference:
+        description: Formal OWASP reference code
+        type: string
+      remediation:
+        description: Prescriptive remediation guidance
+        type: string
+      score:
+        description: 0.0 - 100.0
+        type: number
+      severity:
+        description: '"CRITICAL", "HIGH", "MEDIUM", "LOW"'
+        type: string
+      status:
+        description: '"COMPLIANT", "PARTIAL", "NON_COMPLIANT"'
+        type: string
+      title:
+        description: Control title
+        type: string
+    type: object
+  security.OWASPDASTFinding:
+    properties:
+      auto_fix_label:
+        type: string
+      auto_fixable:
+        type: boolean
+      evidence:
+        type: string
+      owasp_ref:
+        description: e.g. "A05:2021", "A02:2021"
+        type: string
+      remediate_control_id:
+        type: string
+      remediation:
+        type: string
+      severity:
+        description: '"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"'
+        type: string
+      status:
+        description: '"PASS", "FAIL", "WARN"'
+        type: string
+      title:
+        type: string
+      wstg_code:
+        description: e.g. "WSTG-CONF-07", "WSTG-CRYP-01", "WSTG-SESS-02"
+        type: string
+    type: object
+  security.OWASPDASTRequest:
+    properties:
+      include_zap:
+        description: 'Optional: launch ephemeral OWASP ZAP Baseline container if Docker
+          allows'
+        type: boolean
+      probe_waf:
+        description: Also run benign SQLi/XSS/LFI/SSRF WAF verification probes
+        type: boolean
+      target_url:
+        type: string
+    required:
+    - target_url
+    type: object
+  security.OWASPDASTResult:
+    properties:
+      duration_ms:
+        type: integer
+      error:
+        type: string
+      failed_checks:
+        type: integer
+      findings:
+        items:
+          $ref: '#/definitions/security.OWASPDASTFinding'
+        type: array
+      grade:
+        description: A+, A, B, C, D, F
+        type: string
+      headers_present:
+        additionalProperties:
+          type: string
+        type: object
+      http_status:
+        type: integer
+      id:
+        type: string
+      passed_checks:
+        type: integer
+      scanned_at:
+        type: string
+      scanner_engine:
+        description: '"gubernator-wstg-native" or "gubernator-wstg+zap"'
+        type: string
+      score:
+        type: number
+      target_url:
+        type: string
+      tls_version:
+        type: string
+      waf_blocked_count:
+        type: integer
+      waf_probes_run:
+        type: integer
+      warning_checks:
+        type: integer
+      zap_output:
+        type: string
+    type: object
+  security.OWASPDomain:
+    enum:
+    - TOP10_WEB
+    - API_TOP10
+    - ASVS_L2
+    - DOCKER_TOP10
+    - LLM_TOP10
+    type: string
+    x-enum-varnames:
+    - OWASPDomainTop10Web
+    - OWASPDomainAPITop10
+    - OWASPDomainASVS
+    - OWASPDomainDockerTop10
+    - OWASPDomainLLMTop10
+  security.OWASPRemediationResult:
+    properties:
+      actions_taken:
+        items:
+          type: string
+        type: array
+      after_score:
+        type: number
+      before_score:
+        type: number
+      control_id:
+        type: string
+      message:
+        type: string
+      success:
+        type: boolean
+      updated_report:
+        $ref: '#/definitions/security.OWASPSummary'
+    type: object
+  security.OWASPSummary:
+    properties:
+      api_top10_score:
+        type: number
+      asvs_score:
+        type: number
+      compliant_count:
+        type: integer
+      controls:
+        items:
+          $ref: '#/definitions/security.OWASPControl'
+        type: array
+      docker_top10_score:
+        type: number
+      evaluated_at:
+        type: string
+      exposed_ai_ports:
+        items:
+          type: string
+        type: array
+      grade:
+        description: A+, A, B, C, D, F
+        type: string
+      llm_top10_score:
+        type: number
+      non_compliant_count:
+        type: integer
+      overall_score:
+        type: number
+      partial_count:
+        type: integer
+      standard_version:
+        type: string
+      top10_web_score:
+        type: number
+      total_controls:
+        type: integer
+    type: object
+host: localhost:4002
+info:
+  contact: {}
+  description: This is the API Server for Gubernator orchestration.
+  title: Gubernator API
+  version: "1.0"
+paths:
+  /v1/cluster/info:
+    get:
+      description: Returns join token, API token, and ready-to-use CLI commands. Localhost
+        only.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get Cluster Bootstrap Info
+      tags:
+      - legion
+  /v1/cluster/token:
+    get:
+      description: Retrieve the current global join token (requires local access)
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get Cluster Join Token
+      tags:
+      - legion
+  /v1/coredns/config:
+    get:
+      description: Returns the raw text of the Corefile
+      produces:
+      - text/plain
+      responses:
+        "200":
+          description: CoreDNS configuration content
+          schema:
+            type: string
+      summary: Get CoreDNS Configuration
+      tags:
+      - CoreDNS
+    put:
+      consumes:
+      - application/json
+      description: Overwrites the Corefile and restarts the CoreDNS container
+      parameters:
+      - description: New configuration
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.UpdateConfigRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update CoreDNS Configuration
+      tags:
+      - CoreDNS
+  /v1/ebpf/alerts:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: integer
+            type: object
+      summary: Clear eBPF security alerts
+      tags:
+      - ebpf
+    get:
+      parameters:
+      - description: Filter by severity (critical, high, medium, low)
+        in: query
+        name: severity
+        type: string
+      - description: Filter by category
+        in: query
+        name: category
+        type: string
+      - description: Filter by status (open, acknowledged, mitigated)
+        in: query
+        name: status
+        type: string
+      - description: Max alerts to return (default 100)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.SecurityAlert'
+            type: array
+      summary: Get Runtime IDS security alerts
+      tags:
+      - ebpf
+  /v1/ebpf/alerts/{id}/ack:
+    post:
+      parameters:
+      - description: Alert ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.SecurityAlert'
+      summary: Acknowledge an eBPF security alert
+      tags:
+      - ebpf
+  /v1/ebpf/attack-surface:
+    get:
+      parameters:
+      - description: Filter by node host
+        in: query
+        name: node
+        type: string
+      - description: Return only undeclared shadow ports
+        in: query
+        name: shadow_only
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.AttackSurfaceEntry'
+            type: array
+      summary: Get multi-node live Attack Surface & Shadow Port Audit
+      tags:
+      - ebpf
+  /v1/ebpf/attack-surface/scan:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Trigger immediate multi-node attack surface & telemetry scan
+      tags:
+      - ebpf
+  /v1/ebpf/flows:
+    get:
+      description: Returns recent captured L4/L7 network flows with filtering by protocol,
+        status, node, real_only, query, and limit
+      parameters:
+      - description: Maximum number of flows to return (default 50)
+        in: query
+        name: limit
+        type: integer
+      - description: Protocol filter (e.g. HTTP, gRPC, DNS, TCP, REDIS, POSTGRES)
+        in: query
+        name: protocol
+        type: string
+      - description: Status filter (healthy, warning, error, ERRORS, or ANOMALIES)
+        in: query
+        name: status
+        type: string
+      - description: Centurion node filter
+        in: query
+        name: node
+        type: string
+      - description: Exclude synthetic demo flows
+        in: query
+        name: real_only
+        type: boolean
+      - description: Search query matching source, dest, process, method, or path
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.Flow'
+            type: array
+      summary: Get recent eBPF captured network flows
+      tags:
+      - ebpf
+  /v1/ebpf/mode:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Telemetry Mode Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/ebpf.TelemetryModeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Toggle eBPF telemetry mode (Real vs Demo Pulse)
+      tags:
+      - ebpf
+  /v1/ebpf/nodes:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.NodeTelemetry'
+            type: array
+      summary: Get multi-node eBPF telemetry & deep diagnostics
+      tags:
+      - ebpf
+  /v1/ebpf/pcap:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.PCAPCapture'
+            type: array
+      summary: List forensic PCAP captures
+      tags:
+      - ebpf
+  /v1/ebpf/pcap/{id}/download:
+    get:
+      parameters:
+      - description: PCAP Capture ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+      summary: Download .pcap forensic file
+      tags:
+      - ebpf
+  /v1/ebpf/pcap/capture:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: PCAP Capture Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/ebpf.PCAPCaptureRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.PCAPCapture'
+      summary: Start on-demand forensic PCAP capture
+      tags:
+      - ebpf
+  /v1/ebpf/processes:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.ProcessSocketEntry'
+            type: array
+      summary: Get forensic Process <-> Socket table
+      tags:
+      - ebpf
+  /v1/ebpf/purple-team/run:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Purple Team Run Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/ebpf.PurpleTeamRunRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.PurpleTeamRun'
+      summary: Run a Purple Team MITRE ATT&CK validation scenario
+      tags:
+      - ebpf
+  /v1/ebpf/purple-team/scenarios:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: List Purple Team scenarios and execution history
+      tags:
+      - ebpf
+  /v1/ebpf/quarantine:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/ebpf.QuarantineRecord'
+            type: array
+      summary: List forensic quarantined containers
+      tags:
+      - ebpf
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Quarantine Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/ebpf.QuarantineRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.QuarantineRecord'
+      summary: Quarantine a container (DFIR network isolation)
+      tags:
+      - ebpf
+  /v1/ebpf/quarantine/{id}/release:
+    post:
+      parameters:
+      - description: Quarantine ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.QuarantineRecord'
+      summary: Release a quarantined container
+      tags:
+      - ebpf
+  /v1/ebpf/simulate:
+    post:
+      consumes:
+      - application/json
+      description: Injects traffic flows (burst, normal, errors) for testing and UI
+        live visualization
+      parameters:
+      - description: Simulation Profile configuration
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/ebpf.SimulationProfile'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Trigger on-demand eBPF traffic simulation
+      tags:
+      - ebpf
+  /v1/ebpf/stats:
+    get:
+      description: Returns kernel eBPF capabilities, active probes, multi-node telemetry,
+        alert counters, and packet statistics
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.NetworkStats'
+      summary: Get eBPF kernel network telemetry and probe stats
+      tags:
+      - ebpf
+  /v1/ebpf/stream:
+    get:
+      description: Real-time stream of captured network packets and flows
+      produces:
+      - text/event-stream
+      responses: {}
+      summary: Stream live eBPF network flows via Server-Sent Events (SSE)
+      tags:
+      - ebpf
+  /v1/ebpf/topology:
+    get:
+      description: Returns interconnected topology graph with service nodes, quarantine
+        badges, drift flags, and active edges
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.NetworkTopology'
+      summary: Get live eBPF service mesh topology graph
+      tags:
+      - ebpf
+  /v1/ebpf/zero-trust:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.ZeroTrustBaseline'
+      summary: Get Zero-Trust Baseline & nftables/iptables policy
+      tags:
+      - ebpf
+  /v1/ebpf/zero-trust/lock:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ebpf.ZeroTrustBaseline'
+      summary: Lock/unlock Zero-Trust baseline
+      tags:
+      - ebpf
+  /v1/monitor/scope/disable:
+    post:
+      description: Stop and remove the Weave Scope container
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/monitor.ScopeStatusResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Disable Weave Scope Network Topology
+      tags:
+      - monitor
+  /v1/monitor/scope/enable:
+    post:
+      description: Deploy and start the Weave Scope container for interactive container
+        network topology
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/monitor.ScopeStatusResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Enable Weave Scope Network Topology
+      tags:
+      - monitor
+  /v1/monitor/scope/status:
+    get:
+      description: Get current running status and URL of Weave Scope network topology
+        superpower
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/monitor.ScopeStatusResponse'
+      summary: Get Weave Scope Network Topology Status
+      tags:
+      - monitor
+  /v1/node/{id}:
+    get:
+      description: Fetch full details of a specific node
+      parameters:
+      - description: Node ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/db.Node'
+      summary: Inspect Node
+      tags:
+      - nodes
+  /v1/node/{id}/availability:
+    post:
+      consumes:
+      - application/json
+      description: Pause or drain a node
+      parameters:
+      - description: Node ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Availability Update
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.NodeAvailabilityRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update Node Availability
+      tags:
+      - nodes
+  /v1/node/{id}/labels:
+    post:
+      consumes:
+      - application/json
+      description: Add, update, or remove node labels
+      parameters:
+      - description: Node ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Labels Update
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.NodeLabelsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update Node Labels
+      tags:
+      - nodes
+  /v1/node/{id}/leave:
+    post:
+      description: Mark node as left
+      parameters:
+      - description: Node ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Leave Legion
+      tags:
+      - nodes
+  /v1/node/{id}/reboot:
+    post:
+      description: Drain tasks and initiate host reboot
+      parameters:
+      - description: Node ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Reboot Node
+      tags:
+      - nodes
+  /v1/node/{id}/role:
+    post:
+      consumes:
+      - application/json
+      description: Change the role of a node
+      parameters:
+      - description: Node ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Role Update
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.NodeRoleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Promote/Demote Node
+      tags:
+      - nodes
+  /v1/node/add:
+    post:
+      consumes:
+      - application/json
+      description: Provision a new worker node via SSH
+      parameters:
+      - description: Node Credentials
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.AddNodeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Add Node via SSH
+      tags:
+      - nodes
+  /v1/node/heartbeat:
+    post:
+      consumes:
+      - application/json
+      description: Nodes call this to let the manager know they are alive
+      parameters:
+      - description: Heartbeat Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.HeartbeatRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Node Heartbeat
+      tags:
+      - legion
+  /v1/node/join:
+    post:
+      consumes:
+      - application/json
+      description: Register a new worker node in the Gubernator cluster using a Join
+        Token
+      parameters:
+      - description: Join Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.JoinRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Join the cluster
+      tags:
+      - legion
+  /v1/node/ls:
+    get:
+      description: Get a list of all nodes currently registered in the Gubernator
+        cluster from SQLite
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.NodeListResponse'
+      summary: List all nodes
+      tags:
+      - nodes
+  /v1/node/tasks/{node_id}:
+    get:
+      description: Fetches active tasks for the worker to execute and proxy
+      parameters:
+      - description: Node ID
+        in: path
+        name: node_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaskResponse'
+      summary: Get assigned tasks for a node
+      tags:
+      - tasks
+  /v1/node/tasks/{task_id}/status:
+    post:
+      consumes:
+      - application/json
+      description: Worker reports back whether the task is running or failed
+      parameters:
+      - description: Task ID
+        in: path
+        name: task_id
+        required: true
+        type: string
+      - description: Status Update
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaskStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update task status
+      tags:
+      - tasks
+  /v1/security/dora/report:
+    get:
+      description: Generates official technical compliance report for financial supervisory
+        authorities in Markdown or JSON
+      parameters:
+      - default: markdown
+        description: Report format (markdown, json)
+        in: query
+        name: format
+        type: string
+      produces:
+      - text/markdown
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: string
+      summary: Export DORA operational resilience audit report
+      tags:
+      - Security
+  /v1/security/dora/status:
+    get:
+      description: Evaluates 16 operational resilience measures across the 5 statutory
+        DORA pillars, returning resilience score and tier
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.DORASummary'
+      summary: Get DORA compliance status
+      tags:
+      - Security
+  /v1/security/iso27001/report:
+    get:
+      description: Exports formal Statement of Applicability audit document in formatted
+        text or JSON
+      parameters:
+      - default: text
+        description: Report format (text, json)
+        in: query
+        name: format
+        type: string
+      produces:
+      - text/plain
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: string
+      summary: Export ISO/IEC 27001 Statement of Applicability (SoA) audit report
+      tags:
+      - Security
+  /v1/security/iso27001/status:
+    get:
+      description: Evaluates 24 controls across Theme A.5 (Organizational) and Theme
+        A.8 (Technological), returning posture grade, themes readiness and control
+        breakdown
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.ISO27001Summary'
+      summary: Get ISO/IEC 27001:2022 Annex A compliance status
+      tags:
+      - Security
+  /v1/security/owasp/compose-harden:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.OWASPComposeHardenResult'
+      summary: Auto-harden docker-compose.yml against OWASP Docker Top 10
+      tags:
+      - security
+  /v1/security/owasp/compose-lint:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.ComposeOWASPResult'
+      summary: Lint docker-compose.yml against OWASP Docker Security Top 10
+      tags:
+      - security
+  /v1/security/owasp/dast/history:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/security.OWASPDASTResult'
+            type: array
+      summary: List OWASP DAST scan history
+      tags:
+      - security
+  /v1/security/owasp/dast/scan:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: DAST Scan Target
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/security.OWASPDASTRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.OWASPDASTResult'
+      summary: Run active OWASP WSTG DAST scan
+      tags:
+      - security
+  /v1/security/owasp/remediate-all:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.OWASPRemediationResult'
+      summary: Auto-remediate all safe OWASP controls
+      tags:
+      - security
+  /v1/security/owasp/remediate/{id}:
+    post:
+      parameters:
+      - description: OWASP Control ID (e.g. owasp-a03, owasp-a05, owasp-a10)
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.OWASPRemediationResult'
+      summary: Auto-remediate a specific OWASP control
+      tags:
+      - security
+  /v1/security/owasp/report:
+    get:
+      parameters:
+      - description: markdown or json
+        in: query
+        name: format
+        type: string
+      produces:
+      - text/markdown
+      responses: {}
+      summary: Export OWASP compliance report
+      tags:
+      - security
+  /v1/security/owasp/status:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/security.OWASPSummary'
+      summary: Evaluate OWASP Security Suite compliance (Top 10, API, ASVS L2, Docker,
+        LLM)
+      tags:
+      - security
+  /v1/service/{id}:
+    delete:
+      description: Stop the containers of a service and delete it with its tasks
+      parameters:
+      - description: Service ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Remove Service
+      tags:
+      - services
+  /v1/service/{id}/scale:
+    post:
+      consumes:
+      - application/json
+      description: Update the replicas of a service
+      parameters:
+      - description: Service ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Replicas Update
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.ScaleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Scale Service
+      tags:
+      - services
+  /v1/service/{id}/tasks:
+    get:
+      description: List tasks belonging to a service
+      parameters:
+      - description: Service ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/db.Task'
+            type: array
+      summary: List Service Tasks
+      tags:
+      - services
+  /v1/service/ls:
+    get:
+      description: List all services
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/db.Service'
+            type: array
+      summary: List Services
+      tags:
+      - services
+  /v1/slo/{service_id}:
+    delete:
+      description: Removes SLO constraints from a service and syncs Prometheus / Grafana
+        rules
+      parameters:
+      - description: Service ID
+        in: path
+        name: service_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Delete/Disable SLO for a Service
+      tags:
+      - slo
+  /v1/slo/correlation:
+    get:
+      description: Cross-reference burn rate spikes with stack deployment timestamps
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.SLOCorrelationEvent'
+            type: array
+      summary: Get SLO Deployment Correlations
+      tags:
+      - slo
+  /v1/slo/edit:
+    post:
+      consumes:
+      - application/json
+      description: Updates service constraints in DB and triggers Prometheus / Grafana
+        rule sync
+      parameters:
+      - description: SLO Edit Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.SLOEditRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Create or Edit SLO for a Service
+      tags:
+      - slo
+  /v1/slo/history:
+    get:
+      description: Fetch Prometheus range time-series points for an SLO
+      parameters:
+      - description: Service ID
+        in: query
+        name: service_id
+        required: true
+        type: string
+      - description: Range duration (1h, 6h, 24h, 7d, 30d)
+        in: query
+        name: range
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.SLOHistoryPoint'
+            type: array
+      summary: Get SLO Historical Trend Data Points
+      tags:
+      - slo
+  /v1/slo/journeys:
+    get:
+      description: Aggregate service SLOs by user journey name
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.UserJourney'
+            type: array
+      summary: Get Composite User Journeys
+      tags:
+      - slo
+  /v1/slo/ls:
+    get:
+      description: Fetch all active SLOs across services and query Prometheus for
+        error budget metrics
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.SLOItem'
+            type: array
+      summary: List Service Level Objectives (SLOs)
+      tags:
+      - slo
+  /v1/slo/red:
+    get:
+      description: Query Prometheus for RPS, Error RPS, and P99 Duration
+      parameters:
+      - description: Service ID
+        in: query
+        name: service_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SLOREDMetrics'
+      summary: Get Service RED Metrics (Rate, Errors, Duration)
+      tags:
+      - slo
+  /v1/slo/sync:
+    post:
+      description: Force generation and synchronization of Prometheus SLO rules
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Sync SLO Rules to Prometheus
+      tags:
+      - slo
+  /v1/slo/validate:
+    post:
+      consumes:
+      - application/json
+      description: Dry-run validation & PromQL metric backtesting for Compose YAML
+      parameters:
+      - description: SLO Validation Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.SLOValidateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.SLOValidationItem'
+            type: array
+      summary: Validate and Backtest SLOs in Compose YAML
+      tags:
+      - slo
+  /v1/stack/{id}:
+    delete:
+      description: Delete a stack, stop its containers, and remove all related records
+      parameters:
+      - description: Stack ID or Name
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Remove Stack
+      tags:
+      - stacks
+  /v1/stack/{id}/reconcile:
+    post:
+      description: Reconcile a stack against desired replicas, repairing degraded
+        services and purging dead/stale containers
+      parameters:
+      - description: Stack ID or Name
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Reconcile Stack
+      tags:
+      - stacks
+  /v1/stack/{id}/services:
+    get:
+      description: List services belonging to a stack
+      parameters:
+      - description: Stack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/db.Service'
+            type: array
+      summary: List Stack Services
+      tags:
+      - stacks
+  /v1/stack/{id}/start:
+    post:
+      description: Start all containers in a stopped stack
+      parameters:
+      - description: Stack ID or Name
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Start Stack
+      tags:
+      - stacks
+  /v1/stack/{id}/stop:
+    post:
+      description: Stop all running containers in a stack without deleting it
+      parameters:
+      - description: Stack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Stop Stack
+      tags:
+      - stacks
+  /v1/stack/deploy:
+    post:
+      consumes:
+      - application/json
+      description: Parse a docker-compose yaml and schedule tasks to nodes
+      parameters:
+      - description: Stack Deploy Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.StackDeployRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: stack_id, name and, when settings have no effect, warnings
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Deploy a Stack
+      tags:
+      - stack
+  /v1/stack/ls:
+    get:
+      description: List all deployed stacks
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/db.Stack'
+            type: array
+      summary: List Stacks
+      tags:
+      - stacks
+  /v1/stack/save:
+    post:
+      consumes:
+      - application/json
+      description: Save or update stack compose definition in database and server
+        files without deploying containers
+      parameters:
+      - description: Stack Save Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.StackDeployRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Save Stack Definition (Draft / Without Deploying)
+      tags:
+      - stacks
+  /v1/task/{id}:
+    delete:
+      description: Delete a task by ID
+      parameters:
+      - description: Task ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Remove a task
+      tags:
+      - tasks
+  /v1/task/ls:
+    get:
+      description: Get a list of all tasks
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/db.Task'
+            type: array
+      summary: List all tasks
+      tags:
+      - tasks
+  /v1/tasks/prune:
+    post:
+      description: Prune all dead, duplicate, and orphan containers across the cluster
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Prune Tasks
+      tags:
+      - tasks
+swagger: "2.0"
