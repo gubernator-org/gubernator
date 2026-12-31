@@ -116,9 +116,161 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/ebpf/alerts": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Get Runtime IDS security alerts",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by severity (critical, high, medium, low)",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by category",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by status (open, acknowledged, mitigated)",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max alerts to return (default 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/ebpf.SecurityAlert"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Clear eBPF security alerts",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/alerts/{id}/ack": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Acknowledge an eBPF security alert",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Alert ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.SecurityAlert"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/attack-surface": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Get multi-node live Attack Surface \u0026 Shadow Port Audit",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by node host",
+                        "name": "node",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Return only undeclared shadow ports",
+                        "name": "shadow_only",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/ebpf.AttackSurfaceEntry"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/attack-surface/scan": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Trigger immediate multi-node attack surface \u0026 telemetry scan",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/v1/ebpf/flows": {
             "get": {
-                "description": "Returns recent captured L4/L7 network flows with filtering by protocol, status, query, and limit",
+                "description": "Returns recent captured L4/L7 network flows with filtering by protocol, status, node, real_only, query, and limit",
                 "produces": [
                     "application/json"
                 ],
@@ -141,13 +293,25 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Status filter (healthy, warning, error, or ERRORS)",
+                        "description": "Status filter (healthy, warning, error, ERRORS, or ANOMALIES)",
                         "name": "status",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Search query matching source, dest, method, or path",
+                        "description": "Centurion node filter",
+                        "name": "node",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Exclude synthetic demo flows",
+                        "name": "real_only",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search query matching source, dest, process, method, or path",
                         "name": "q",
                         "in": "query"
                     }
@@ -160,6 +324,301 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/ebpf.Flow"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/mode": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Toggle eBPF telemetry mode (Real vs Demo Pulse)",
+                "parameters": [
+                    {
+                        "description": "Telemetry Mode Request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.TelemetryModeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/nodes": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Get multi-node eBPF telemetry \u0026 deep diagnostics",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/ebpf.NodeTelemetry"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/pcap": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "List forensic PCAP captures",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/ebpf.PCAPCapture"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/pcap/capture": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Start on-demand forensic PCAP capture",
+                "parameters": [
+                    {
+                        "description": "PCAP Capture Request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.PCAPCaptureRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.PCAPCapture"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/pcap/{id}/download": {
+            "get": {
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Download .pcap forensic file",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "PCAP Capture ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/processes": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Get forensic Process \u003c-\u003e Socket table",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/ebpf.ProcessSocketEntry"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/purple-team/run": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Run a Purple Team MITRE ATT\u0026CK validation scenario",
+                "parameters": [
+                    {
+                        "description": "Purple Team Run Request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.PurpleTeamRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.PurpleTeamRun"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/purple-team/scenarios": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "List Purple Team scenarios and execution history",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/quarantine": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "List forensic quarantined containers",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/ebpf.QuarantineRecord"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Quarantine a container (DFIR network isolation)",
+                "parameters": [
+                    {
+                        "description": "Quarantine Request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.QuarantineRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.QuarantineRecord"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/quarantine/{id}/release": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Release a quarantined container",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Quarantine ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.QuarantineRecord"
                         }
                     }
                 }
@@ -204,7 +663,7 @@ const docTemplate = `{
         },
         "/v1/ebpf/stats": {
             "get": {
-                "description": "Returns kernel eBPF capabilities, active probes, flow rate, throughput, and packet statistics",
+                "description": "Returns kernel eBPF capabilities, active probes, multi-node telemetry, alert counters, and packet statistics",
                 "produces": [
                     "application/json"
                 ],
@@ -237,7 +696,7 @@ const docTemplate = `{
         },
         "/v1/ebpf/topology": {
             "get": {
-                "description": "Returns interconnected topology graph with service nodes and active communication edges",
+                "description": "Returns interconnected topology graph with service nodes, quarantine badges, drift flags, and active edges",
                 "produces": [
                     "application/json"
                 ],
@@ -250,6 +709,47 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/ebpf.NetworkTopology"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/zero-trust": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Get Zero-Trust Baseline \u0026 nftables/iptables policy",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.ZeroTrustBaseline"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/ebpf/zero-trust/lock": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ebpf"
+                ],
+                "summary": "Lock/unlock Zero-Trust baseline",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ebpf.ZeroTrustBaseline"
                         }
                     }
                 }
@@ -771,6 +1271,56 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/security/dora/report": {
+            "get": {
+                "description": "Generates official technical compliance report for financial supervisory authorities in Markdown or JSON",
+                "produces": [
+                    "text/markdown",
+                    "application/json"
+                ],
+                "tags": [
+                    "Security"
+                ],
+                "summary": "Export DORA operational resilience audit report",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "markdown",
+                        "description": "Report format (markdown, json)",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/dora/status": {
+            "get": {
+                "description": "Evaluates 16 operational resilience measures across the 5 statutory DORA pillars, returning resilience score and tier",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Security"
+                ],
+                "summary": "Get DORA compliance status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.DORASummary"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/security/iso27001/report": {
             "get": {
                 "description": "Exports formal Statement of Applicability audit document in formatted text or JSON",
@@ -821,6 +1371,191 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/security/owasp/compose-harden": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Auto-harden docker-compose.yml against OWASP Docker Top 10",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.OWASPComposeHardenResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/owasp/compose-lint": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Lint docker-compose.yml against OWASP Docker Security Top 10",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.ComposeOWASPResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/owasp/dast/history": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "List OWASP DAST scan history",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/security.OWASPDASTResult"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/owasp/dast/scan": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Run active OWASP WSTG DAST scan",
+                "parameters": [
+                    {
+                        "description": "DAST Scan Target",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/security.OWASPDASTRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.OWASPDASTResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/owasp/remediate-all": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Auto-remediate all safe OWASP controls",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.OWASPRemediationResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/owasp/remediate/{id}": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Auto-remediate a specific OWASP control",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "OWASP Control ID (e.g. owasp-a03, owasp-a05, owasp-a10)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.OWASPRemediationResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/security/owasp/report": {
+            "get": {
+                "produces": [
+                    "text/markdown"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Export OWASP compliance report",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "markdown or json",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/v1/security/owasp/status": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "security"
+                ],
+                "summary": "Evaluate OWASP Security Suite compliance (Top 10, API, ASVS L2, Docker, LLM)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/security.OWASPSummary"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/service/ls": {
             "get": {
                 "description": "List all services",
@@ -846,7 +1581,7 @@ const docTemplate = `{
         },
         "/v1/service/{id}": {
             "delete": {
-                "description": "Delete a service and its tasks",
+                "description": "Stop the containers of a service and delete it with its tasks",
                 "produces": [
                     "application/json"
                 ],
@@ -866,6 +1601,24 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -910,6 +1663,33 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -1243,12 +2023,10 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "stack_id, name and, when settings have no effect, warnings",
                         "schema": {
                             "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "additionalProperties": true
                         }
                     },
                     "400": {
@@ -1572,6 +2350,9 @@ const docTemplate = `{
                 "user"
             ],
             "properties": {
+                "enableUnikernel": {
+                    "type": "boolean"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -1597,6 +2378,12 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "runtime_labels": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -1867,12 +2654,10 @@ const docTemplate = `{
         },
         "api.ScaleRequest": {
             "type": "object",
-            "required": [
-                "replicas"
-            ],
             "properties": {
                 "replicas": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
@@ -1895,6 +2680,10 @@ const docTemplate = `{
                 },
                 "name": {
                     "description": "Optional if provided in compose file",
+                    "type": "string"
+                },
+                "runtime": {
+                    "description": "Optional explicit stack runtime (\"docker\", \"unikernel\", \"hybrid\")",
                     "type": "string"
                 },
                 "target_node": {
@@ -1945,14 +2734,32 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "dns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "dns_search": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "env": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
+                "healthcheck": {
+                    "$ref": "#/definitions/db.HealthcheckConfig"
+                },
                 "image": {
                     "type": "string"
+                },
+                "options": {
+                    "$ref": "#/definitions/db.ContainerOptions"
                 },
                 "ports": {
                     "type": "array",
@@ -1960,8 +2767,20 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "runtime": {
+                    "type": "string"
+                },
                 "task": {
                     "$ref": "#/definitions/db.Task"
+                },
+                "unikernel_config": {
+                    "$ref": "#/definitions/db.UnikernelConfig"
+                },
+                "volume_overrides": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 },
                 "volumes": {
                     "type": "array",
@@ -2004,6 +2823,117 @@ const docTemplate = `{
                     }
                 },
                 "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "db.ContainerOptions": {
+            "type": "object",
+            "properties": {
+                "cap_drop": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "entrypoint": {
+                    "description": "list form, used as is",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "entrypoint_line": {
+                    "description": "string form, split like command",
+                    "type": "string"
+                },
+                "extra_hosts": {
+                    "description": "\"host:ip\"",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "init": {
+                    "type": "boolean"
+                },
+                "no_new_privileges": {
+                    "type": "boolean"
+                },
+                "read_only": {
+                    "type": "boolean"
+                },
+                "reset_entrypoint": {
+                    "type": "boolean"
+                },
+                "shm_size": {
+                    "type": "string"
+                },
+                "stdin_open": {
+                    "type": "boolean"
+                },
+                "stop_signal": {
+                    "type": "string"
+                },
+                "stop_timeout_seconds": {
+                    "type": "integer"
+                },
+                "sysctls": {
+                    "description": "\"key=value\"",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tmpfs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tty": {
+                    "type": "boolean"
+                },
+                "ulimits": {
+                    "description": "\"name=soft:hard\"",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "user": {
+                    "type": "string"
+                },
+                "working_dir": {
+                    "type": "string"
+                }
+            }
+        },
+        "db.HealthcheckConfig": {
+            "type": "object",
+            "properties": {
+                "disable": {
+                    "type": "boolean"
+                },
+                "interval": {
+                    "type": "string"
+                },
+                "retries": {
+                    "type": "integer"
+                },
+                "start_period": {
+                    "type": "string"
+                },
+                "test": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "timeout": {
                     "type": "string"
                 }
             }
@@ -2100,12 +3030,29 @@ const docTemplate = `{
                 "desired_replicas": {
                     "type": "integer"
                 },
+                "dns": {
+                    "description": "e.g. [\"192.168.252.39\"]",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "dns_search": {
+                    "description": "e.g. [\"gbnt.local\", \"gbnt\"]",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "env": {
                     "description": "e.g. [\"FOO=bar\"]",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "healthcheck": {
+                    "$ref": "#/definitions/db.HealthcheckConfig"
                 },
                 "id": {
                     "type": "string"
@@ -2122,6 +3069,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "options": {
+                    "$ref": "#/definitions/db.ContainerOptions"
+                },
                 "ports": {
                     "description": "e.g. [\"8080:80\", \"443:443\"]",
                     "type": "array",
@@ -2129,8 +3079,14 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "runtime": {
+                    "type": "string"
+                },
                 "stack_id": {
                     "type": "string"
+                },
+                "unikernel_config": {
+                    "$ref": "#/definitions/db.UnikernelConfig"
                 },
                 "updated_at": {
                     "type": "string"
@@ -2147,11 +3103,36 @@ const docTemplate = `{
         "db.Stack": {
             "type": "object",
             "properties": {
+                "active_slot": {
+                    "description": "\"blue\", \"green\", or \"\"",
+                    "type": "string"
+                },
                 "created_at": {
+                    "type": "string"
+                },
+                "current_revision": {
+                    "type": "integer"
+                },
+                "git_compose_auth": {
+                    "type": "string"
+                },
+                "git_compose_branch": {
+                    "type": "string"
+                },
+                "git_compose_commit": {
+                    "type": "string"
+                },
+                "git_compose_path": {
+                    "type": "string"
+                },
+                "git_compose_repo": {
                     "type": "string"
                 },
                 "id": {
                     "type": "string"
+                },
+                "latest_revision": {
+                    "type": "integer"
                 },
                 "name": {
                     "type": "string"
@@ -2160,7 +3141,19 @@ const docTemplate = `{
                     "description": "Host/Centurion where this stack is deployed",
                     "type": "string"
                 },
+                "preview_host": {
+                    "type": "string"
+                },
                 "raw_compose_file": {
+                    "type": "string"
+                },
+                "rollout_message": {
+                    "type": "string"
+                },
+                "rollout_status": {
+                    "type": "string"
+                },
+                "runtime": {
                     "type": "string"
                 },
                 "updated_at": {
@@ -2207,92 +3200,151 @@ const docTemplate = `{
                 "node_id": {
                     "type": "string"
                 },
+                "revision": {
+                    "type": "integer"
+                },
+                "runtime": {
+                    "type": "string"
+                },
                 "service_id": {
+                    "type": "string"
+                },
+                "slot": {
+                    "description": "\"blue\", \"green\", \"\"",
                     "type": "string"
                 },
                 "status": {
                     "description": "\"pending\", \"running\", \"dead\"",
                     "type": "string"
                 },
+                "traffic_state": {
+                    "description": "\"serving\", \"verifying\", \"preview\", \"draining\", \"standby\"",
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 }
             }
         },
-        "ebpf.NetworkStats": {
+        "db.UnikernelConfig": {
             "type": "object",
             "properties": {
-                "active_flows": {
-                    "type": "integer"
-                },
-                "active_probes": {
-                    "type": "integer"
-                },
-                "bytes_per_sec": {
-                    "type": "number"
-                },
-                "dropped_packets": {
-                    "type": "integer"
-                },
-                "ebpf_supported": {
-                    "type": "boolean"
-                },
-                "interfaces": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/ebpf.InterfaceStats"
-                    }
-                },
-                "kernel_version": {
+                "arch": {
+                    "description": "\"x86_64\", \"arm64\"",
                     "type": "string"
                 },
-                "mode": {
-                    "description": "\"kernel\" or \"emulation\"",
-                    "type": "string"
-                },
-                "packets_per_sec": {
-                    "type": "number"
-                },
-                "probes_list": {
+                "args": {
+                    "description": "extra kernel/app boot args",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
-                "protocol_counts": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "integer"
-                    }
+                "driver": {
+                    "description": "default \"kraft\"",
+                    "type": "string"
                 },
-                "status_counts": {
-                    "description": "\"2xx\", \"4xx\", \"5xx\", \"tcp_ok\", \"tcp_err\"",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "integer"
-                    }
+                "initrd": {
+                    "description": "optional initrd/cpio path",
+                    "type": "string"
                 },
-                "total_flows": {
+                "kernel": {
+                    "description": "optional explicit kernel image path",
+                    "type": "string"
+                },
+                "kvm": {
+                    "description": "\"auto\", \"true\", \"false\"",
+                    "type": "string"
+                },
+                "memory": {
+                    "description": "e.g. \"256M\", \"512M\"",
+                    "type": "string"
+                },
+                "network_mode": {
+                    "description": "\"bridge\", \"tap\", \"user\"",
+                    "type": "string"
+                },
+                "platform": {
+                    "description": "\"qemu\", \"fc\" (firecracker), \"xen\"",
+                    "type": "string"
+                },
+                "rootfs_type": {
+                    "description": "\"initrd\", \"9pfs\", \"virtiofs\", \"erofs\"",
+                    "type": "string"
+                },
+                "vcpus": {
+                    "description": "default 1",
                     "type": "integer"
                 }
             }
         },
-        "ebpf.NetworkTopology": {
+        "ebpf.AlertSeverity": {
+            "type": "string",
+            "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low"
+            ],
+            "x-enum-varnames": [
+                "SeverityCritical",
+                "SeverityHigh",
+                "SeverityMedium",
+                "SeverityLow"
+            ]
+        },
+        "ebpf.AttackSurfaceEntry": {
             "type": "object",
             "properties": {
-                "edges": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/ebpf.TopologyEdge"
-                    }
+                "bind_address": {
+                    "type": "string"
                 },
-                "nodes": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/ebpf.TopologyNode"
-                    }
+                "container_name": {
+                    "type": "string"
                 },
-                "updated_at": {
+                "declared_in_compose": {
+                    "type": "boolean"
+                },
+                "exposure": {
+                    "description": "\"public_0.0.0.0\", \"cluster_lan\", \"loopback\"",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "is_raw_socket": {
+                    "type": "boolean"
+                },
+                "is_shadow": {
+                    "type": "boolean"
+                },
+                "last_seen": {
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
+                "node_ip": {
+                    "type": "string"
+                },
+                "pid": {
+                    "type": "integer"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "process_name": {
+                    "type": "string"
+                },
+                "protocol": {
+                    "description": "TCP, UDP, RAW",
+                    "type": "string"
+                },
+                "risk_level": {
+                    "description": "\"critical\", \"high\", \"medium\", \"low\"",
+                    "type": "string"
+                },
+                "risk_reason": {
                     "type": "string"
                 }
             }
@@ -2300,6 +3352,12 @@ const docTemplate = `{
         "ebpf.Flow": {
             "type": "object",
             "properties": {
+                "anomaly_tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "bytes_received": {
                     "type": "integer"
                 },
@@ -2330,7 +3388,19 @@ const docTemplate = `{
                 "method": {
                     "type": "string"
                 },
+                "mitre_technique": {
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
                 "path": {
+                    "type": "string"
+                },
+                "pid": {
+                    "type": "integer"
+                },
+                "process_name": {
                     "type": "string"
                 },
                 "protocol": {
@@ -2358,6 +3428,9 @@ const docTemplate = `{
                 "status_code": {
                     "type": "integer"
                 },
+                "synthetic": {
+                    "type": "boolean"
+                },
                 "throughput_bps": {
                     "type": "number"
                 },
@@ -2366,6 +3439,9 @@ const docTemplate = `{
                 },
                 "trace_id": {
                     "type": "string"
+                },
+                "uid": {
+                    "type": "integer"
                 }
             }
         },
@@ -2398,6 +3474,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "node_host": {
+                    "type": "string"
+                },
                 "rx_bytes": {
                     "type": "integer"
                 },
@@ -2424,6 +3503,559 @@ const docTemplate = `{
                 }
             }
         },
+        "ebpf.NetworkStats": {
+            "type": "object",
+            "properties": {
+                "active_alerts": {
+                    "type": "integer"
+                },
+                "active_flows": {
+                    "type": "integer"
+                },
+                "active_probes": {
+                    "type": "integer"
+                },
+                "attack_surface_risk": {
+                    "type": "integer"
+                },
+                "baseline_edges": {
+                    "type": "integer"
+                },
+                "baseline_locked": {
+                    "type": "boolean"
+                },
+                "bytes_per_sec": {
+                    "type": "number"
+                },
+                "critical_alerts": {
+                    "type": "integer"
+                },
+                "dropped_packets": {
+                    "type": "integer"
+                },
+                "ebpf_supported": {
+                    "type": "boolean"
+                },
+                "interfaces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.InterfaceStats"
+                    }
+                },
+                "kernel_version": {
+                    "type": "string"
+                },
+                "mode": {
+                    "description": "\"kernel\", \"emulation\", or \"fallback\"",
+                    "type": "string"
+                },
+                "node_snapshots": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.NodeTelemetry"
+                    }
+                },
+                "nodes_monitored": {
+                    "type": "integer"
+                },
+                "packets_per_sec": {
+                    "type": "number"
+                },
+                "probes_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "protocol_counts": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "quarantined_count": {
+                    "type": "integer"
+                },
+                "status_counts": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "synthetic_pulse": {
+                    "type": "boolean"
+                },
+                "total_flows": {
+                    "type": "integer"
+                }
+            }
+        },
+        "ebpf.NetworkTopology": {
+            "type": "object",
+            "properties": {
+                "edges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.TopologyEdge"
+                    }
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.TopologyNode"
+                    }
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.NodeTelemetry": {
+            "type": "object",
+            "properties": {
+                "active_sockets": {
+                    "type": "integer"
+                },
+                "dns_latency_ms": {
+                    "type": "number"
+                },
+                "ebpf_supported": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "interfaces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.InterfaceStats"
+                    }
+                },
+                "kernel_version": {
+                    "type": "string"
+                },
+                "last_collected": {
+                    "type": "string"
+                },
+                "listening_ports": {
+                    "type": "integer"
+                },
+                "max_fds": {
+                    "type": "integer"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "node_ip": {
+                    "type": "string"
+                },
+                "open_fds": {
+                    "type": "integer"
+                },
+                "packet_drops": {
+                    "type": "integer"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"online\", \"degraded\", \"unreachable\"",
+                    "type": "string"
+                },
+                "storage_io_lat_ms": {
+                    "type": "number"
+                },
+                "syn_drops": {
+                    "type": "integer"
+                },
+                "tcp_retransmits": {
+                    "type": "integer"
+                }
+            }
+        },
+        "ebpf.PCAPCapture": {
+            "type": "object",
+            "properties": {
+                "container_name": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "duration_s": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "file_path": {
+                    "type": "string"
+                },
+                "filter": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
+                "node_ip": {
+                    "type": "string"
+                },
+                "packet_count": {
+                    "type": "integer"
+                },
+                "protocol_breakdown": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "source": {
+                    "description": "\"kernel_tcpdump\" or \"ebpf_flow_synthesized\"",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"running\", \"completed\", \"failed\"",
+                    "type": "string"
+                },
+                "summary_lines": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "ebpf.PCAPCaptureRequest": {
+            "type": "object",
+            "properties": {
+                "container_name": {
+                    "type": "string"
+                },
+                "duration_s": {
+                    "description": "5..60 seconds",
+                    "type": "integer"
+                },
+                "filter": {
+                    "description": "BPF expression e.g. \"tcp port 443\" or \"host 172.18.0.5\"",
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.ProcessSocketEntry": {
+            "type": "object",
+            "properties": {
+                "command_line": {
+                    "type": "string"
+                },
+                "container_name": {
+                    "type": "string"
+                },
+                "local_addr": {
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
+                "node_ip": {
+                    "type": "string"
+                },
+                "observed_at": {
+                    "type": "string"
+                },
+                "pid": {
+                    "type": "integer"
+                },
+                "process_name": {
+                    "type": "string"
+                },
+                "protocol": {
+                    "type": "string"
+                },
+                "remote_addr": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "suspicion_note": {
+                    "type": "string"
+                },
+                "suspicious": {
+                    "type": "boolean"
+                },
+                "uid": {
+                    "type": "integer"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.PurpleTeamRun": {
+            "type": "object",
+            "properties": {
+                "alert_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "alerts_triggered": {
+                    "type": "integer"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "detected": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "mitre_tactic": {
+                    "type": "string"
+                },
+                "mitre_technique": {
+                    "type": "string"
+                },
+                "mttd_ms": {
+                    "type": "number"
+                },
+                "scenario_id": {
+                    "type": "string"
+                },
+                "scenario_name": {
+                    "type": "string"
+                },
+                "score": {
+                    "description": "0-100",
+                    "type": "integer"
+                },
+                "siem_logged": {
+                    "type": "boolean"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.PurpleTeamStep"
+                    }
+                },
+                "target_container": {
+                    "type": "string"
+                },
+                "target_node": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.PurpleTeamRunRequest": {
+            "type": "object",
+            "required": [
+                "scenario_id"
+            ],
+            "properties": {
+                "scenario_id": {
+                    "type": "string"
+                },
+                "target_container": {
+                    "type": "string"
+                },
+                "target_node": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.PurpleTeamStep": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"passed\", \"detected\", \"failed\"",
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.QuarantineRecord": {
+            "type": "object",
+            "properties": {
+                "alert_id": {
+                    "type": "string"
+                },
+                "container_ip": {
+                    "type": "string"
+                },
+                "container_name": {
+                    "type": "string"
+                },
+                "details": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "method": {
+                    "description": "\"docker_disconnect\", \"iptables_drop\", \"simulated\"",
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
+                "node_ip": {
+                    "type": "string"
+                },
+                "preserved_forensics": {
+                    "type": "boolean"
+                },
+                "previous_networks": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "quarantined_at": {
+                    "type": "string"
+                },
+                "quarantined_by": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "released_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"active\", \"released\"",
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.QuarantineRequest": {
+            "type": "object",
+            "required": [
+                "container_name"
+            ],
+            "properties": {
+                "alert_id": {
+                    "type": "string"
+                },
+                "container_ip": {
+                    "type": "string"
+                },
+                "container_name": {
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.SecurityAlert": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "description": "reverse_shell, container_escape, port_scan, lateral_movement, c2_beaconing, dns_exfiltration, cryptojacking, zero_trust_drift, shadow_port",
+                    "type": "string"
+                },
+                "command_line": {
+                    "type": "string"
+                },
+                "compliance_refs": {
+                    "description": "ENS op.mon.2, NIS2 Art.21, DORA, ISO27001",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "container_name": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "dest_ip": {
+                    "type": "string"
+                },
+                "dest_port": {
+                    "type": "integer"
+                },
+                "detection_ms": {
+                    "type": "number"
+                },
+                "evidence": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "mitre_tactic": {
+                    "type": "string"
+                },
+                "mitre_technique": {
+                    "type": "string"
+                },
+                "node_host": {
+                    "type": "string"
+                },
+                "pid": {
+                    "type": "integer"
+                },
+                "process_name": {
+                    "type": "string"
+                },
+                "severity": {
+                    "$ref": "#/definitions/ebpf.AlertSeverity"
+                },
+                "siem_logged": {
+                    "type": "boolean"
+                },
+                "simulated": {
+                    "type": "boolean"
+                },
+                "source_ip": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"open\", \"acknowledged\", \"mitigated\"",
+                    "type": "string"
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "uid": {
+                    "type": "integer"
+                }
+            }
+        },
         "ebpf.SimulationProfile": {
             "type": "object",
             "properties": {
@@ -2445,11 +4077,25 @@ const docTemplate = `{
                 }
             }
         },
+        "ebpf.TelemetryModeRequest": {
+            "type": "object",
+            "properties": {
+                "synthetic_pulse": {
+                    "type": "boolean"
+                },
+                "trigger_scan": {
+                    "type": "boolean"
+                }
+            }
+        },
         "ebpf.TopologyEdge": {
             "type": "object",
             "properties": {
                 "active_flows": {
                     "type": "integer"
+                },
+                "drift": {
+                    "type": "boolean"
                 },
                 "error_rate": {
                     "type": "number"
@@ -2489,6 +4135,9 @@ const docTemplate = `{
                 "active_flows": {
                     "type": "integer"
                 },
+                "alert_count": {
+                    "type": "integer"
+                },
                 "cpu_percent": {
                     "type": "number"
                 },
@@ -2516,15 +4165,85 @@ const docTemplate = `{
                 "outbound_bps": {
                     "type": "number"
                 },
+                "quarantined": {
+                    "type": "boolean"
+                },
                 "stack": {
                     "type": "string"
                 },
                 "status": {
-                    "description": "\"running\", \"unhealthy\", \"stopped\"",
+                    "description": "\"running\", \"unhealthy\", \"stopped\", \"quarantined\"",
                     "type": "string"
                 },
                 "type": {
                     "description": "\"container\", \"ingress\", \"database\", \"dns\", \"external\", \"host\"",
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.ZeroTrustBaseline": {
+            "type": "object",
+            "properties": {
+                "drift_count": {
+                    "type": "integer"
+                },
+                "iptables_policy": {
+                    "type": "string"
+                },
+                "locked": {
+                    "type": "boolean"
+                },
+                "locked_at": {
+                    "type": "string"
+                },
+                "nftables_policy": {
+                    "type": "string"
+                },
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ebpf.ZeroTrustRule"
+                    }
+                },
+                "total_rules": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "ebpf.ZeroTrustRule": {
+            "type": "object",
+            "properties": {
+                "allowed": {
+                    "type": "boolean"
+                },
+                "dest_name": {
+                    "type": "string"
+                },
+                "dest_port": {
+                    "type": "integer"
+                },
+                "first_seen": {
+                    "type": "string"
+                },
+                "is_drift": {
+                    "type": "boolean"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "last_seen": {
+                    "type": "string"
+                },
+                "observed_count": {
+                    "type": "integer"
+                },
+                "protocol": {
+                    "type": "string"
+                },
+                "source_name": {
                     "type": "string"
                 }
             }
@@ -2552,6 +4271,225 @@ const docTemplate = `{
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "security.ComposeOWASPFinding": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "owasp_ref": {
+                    "description": "e.g. \"OWASP Docker D01\"",
+                    "type": "string"
+                },
+                "remediation": {
+                    "type": "string"
+                },
+                "rule_id": {
+                    "description": "D01..D08",
+                    "type": "string"
+                },
+                "service": {
+                    "description": "Affected compose service name",
+                    "type": "string"
+                },
+                "severity": {
+                    "description": "\"CRITICAL\", \"HIGH\", \"MEDIUM\", \"LOW\"",
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "security.ComposeOWASPResult": {
+            "type": "object",
+            "properties": {
+                "critical_count": {
+                    "type": "integer"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/security.ComposeOWASPFinding"
+                    }
+                },
+                "grade": {
+                    "type": "string"
+                },
+                "hardening_snippet": {
+                    "type": "string"
+                },
+                "high_count": {
+                    "type": "integer"
+                },
+                "low_count": {
+                    "type": "integer"
+                },
+                "medium_count": {
+                    "type": "integer"
+                },
+                "parse_error": {
+                    "type": "string"
+                },
+                "score": {
+                    "type": "number"
+                },
+                "services_audited": {
+                    "type": "integer"
+                },
+                "valid": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "security.DORAMeasure": {
+            "type": "object",
+            "properties": {
+                "article": {
+                    "description": "Formal DORA article reference e.g. \"Art. 12(1)\"",
+                    "type": "string"
+                },
+                "description": {
+                    "description": "Short summary of requirement",
+                    "type": "string"
+                },
+                "evidence": {
+                    "description": "Discovered real-time cluster state",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "e.g. \"dora.art9.protection\", \"dora.art12.backup\", \"dora.art28.exit_strategy\"",
+                    "type": "string"
+                },
+                "pillar": {
+                    "description": "Pillar category",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/security.DORAPillar"
+                        }
+                    ]
+                },
+                "remediation": {
+                    "description": "Actionable prescriptive guidance",
+                    "type": "string"
+                },
+                "score": {
+                    "description": "0.0 - 100.0",
+                    "type": "number"
+                },
+                "status": {
+                    "description": "COMPLIANT, PARTIAL, NON_COMPLIANT",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/security.DORAStatus"
+                        }
+                    ]
+                },
+                "title": {
+                    "description": "Requirement name",
+                    "type": "string"
+                },
+                "weight": {
+                    "description": "Relative ponderation weight",
+                    "type": "number"
+                }
+            }
+        },
+        "security.DORAPillar": {
+            "type": "string",
+            "enum": [
+                "Pillar 1: ICT Risk Management (Arts. 5-16)",
+                "Pillar 2: ICT Incident Management (Arts. 17-23)",
+                "Pillar 3: Resilience Testing \u0026 Failover (Arts. 24-27)",
+                "Pillar 4: Third-Party ICT Risk \u0026 Exit Strategy (Arts. 28-44)",
+                "Pillar 5: Information Sharing \u0026 Reporting (Art. 45)"
+            ],
+            "x-enum-varnames": [
+                "DORAPillar1RiskManagement",
+                "DORAPillar2IncidentMgmt",
+                "DORAPillar3ResilienceTest",
+                "DORAPillar4ThirdPartyRisk",
+                "DORAPillar5InformationShare"
+            ]
+        },
+        "security.DORAReadinessLevel": {
+            "type": "string",
+            "enum": [
+                "HIGH",
+                "MEDIUM",
+                "BASIC",
+                "INSUFFICIENT"
+            ],
+            "x-enum-varnames": [
+                "DORAReadinessHigh",
+                "DORAReadinessMedium",
+                "DORAReadinessBasic",
+                "DORAReadinessInsufficient"
+            ]
+        },
+        "security.DORAStatus": {
+            "type": "string",
+            "enum": [
+                "COMPLIANT",
+                "PARTIAL",
+                "NON_COMPLIANT"
+            ],
+            "x-enum-varnames": [
+                "DORAStatusCompliant",
+                "DORAStatusPartial",
+                "DORAStatusNonCompliant"
+            ]
+        },
+        "security.DORASummary": {
+            "type": "object",
+            "properties": {
+                "compliant_count": {
+                    "type": "integer"
+                },
+                "evaluated_at": {
+                    "type": "string"
+                },
+                "measures": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/security.DORAMeasure"
+                    }
+                },
+                "non_compliant_count": {
+                    "type": "integer"
+                },
+                "overall_readiness": {
+                    "$ref": "#/definitions/security.DORAReadinessLevel"
+                },
+                "overall_score": {
+                    "type": "number"
+                },
+                "partial_count": {
+                    "type": "integer"
+                },
+                "pillar1_score": {
+                    "type": "number"
+                },
+                "pillar2_score": {
+                    "type": "number"
+                },
+                "pillar3_score": {
+                    "type": "number"
+                },
+                "pillar4_score": {
+                    "type": "number"
+                },
+                "pillar5_score": {
+                    "type": "number"
+                },
+                "standard_version": {
+                    "type": "string"
+                },
+                "total_measures": {
+                    "type": "integer"
                 }
             }
         },
@@ -2676,6 +4614,323 @@ const docTemplate = `{
                 "ThemeA5Organizational",
                 "ThemeA8Technological"
             ]
+        },
+        "security.OWASPComposeHardenResult": {
+            "type": "object",
+            "properties": {
+                "after_score": {
+                    "type": "number"
+                },
+                "audit_result": {
+                    "$ref": "#/definitions/security.ComposeOWASPResult"
+                },
+                "before_score": {
+                    "type": "number"
+                },
+                "changes_applied": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hardened_yaml": {
+                    "type": "string"
+                },
+                "success": {
+                    "type": "boolean"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "security.OWASPControl": {
+            "type": "object",
+            "properties": {
+                "auto_fix_label": {
+                    "description": "Short CTA label for the UI button",
+                    "type": "string"
+                },
+                "auto_fixable": {
+                    "description": "True if Gubernator can remediate with 1 click",
+                    "type": "boolean"
+                },
+                "description": {
+                    "description": "Requirement summary",
+                    "type": "string"
+                },
+                "domain": {
+                    "description": "TOP10_WEB, API_TOP10, ASVS_L2, DOCKER_TOP10, LLM_TOP10",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/security.OWASPDomain"
+                        }
+                    ]
+                },
+                "evidence": {
+                    "description": "Live discovered cluster evidence",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "e.g. \"A01:2021\", \"API4:2023\", \"ASVS-V3.5\", \"D05\", \"LLM01\"",
+                    "type": "string"
+                },
+                "reference": {
+                    "description": "Formal OWASP reference code",
+                    "type": "string"
+                },
+                "remediation": {
+                    "description": "Prescriptive remediation guidance",
+                    "type": "string"
+                },
+                "score": {
+                    "description": "0.0 - 100.0",
+                    "type": "number"
+                },
+                "severity": {
+                    "description": "\"CRITICAL\", \"HIGH\", \"MEDIUM\", \"LOW\"",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"COMPLIANT\", \"PARTIAL\", \"NON_COMPLIANT\"",
+                    "type": "string"
+                },
+                "title": {
+                    "description": "Control title",
+                    "type": "string"
+                }
+            }
+        },
+        "security.OWASPDASTFinding": {
+            "type": "object",
+            "properties": {
+                "auto_fix_label": {
+                    "type": "string"
+                },
+                "auto_fixable": {
+                    "type": "boolean"
+                },
+                "evidence": {
+                    "type": "string"
+                },
+                "owasp_ref": {
+                    "description": "e.g. \"A05:2021\", \"A02:2021\"",
+                    "type": "string"
+                },
+                "remediate_control_id": {
+                    "type": "string"
+                },
+                "remediation": {
+                    "type": "string"
+                },
+                "severity": {
+                    "description": "\"CRITICAL\", \"HIGH\", \"MEDIUM\", \"LOW\", \"INFO\"",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"PASS\", \"FAIL\", \"WARN\"",
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "wstg_code": {
+                    "description": "e.g. \"WSTG-CONF-07\", \"WSTG-CRYP-01\", \"WSTG-SESS-02\"",
+                    "type": "string"
+                }
+            }
+        },
+        "security.OWASPDASTRequest": {
+            "type": "object",
+            "required": [
+                "target_url"
+            ],
+            "properties": {
+                "include_zap": {
+                    "description": "Optional: launch ephemeral OWASP ZAP Baseline container if Docker allows",
+                    "type": "boolean"
+                },
+                "probe_waf": {
+                    "description": "Also run benign SQLi/XSS/LFI/SSRF WAF verification probes",
+                    "type": "boolean"
+                },
+                "target_url": {
+                    "type": "string"
+                }
+            }
+        },
+        "security.OWASPDASTResult": {
+            "type": "object",
+            "properties": {
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "failed_checks": {
+                    "type": "integer"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/security.OWASPDASTFinding"
+                    }
+                },
+                "grade": {
+                    "description": "A+, A, B, C, D, F",
+                    "type": "string"
+                },
+                "headers_present": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "http_status": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "passed_checks": {
+                    "type": "integer"
+                },
+                "scanned_at": {
+                    "type": "string"
+                },
+                "scanner_engine": {
+                    "description": "\"gubernator-wstg-native\" or \"gubernator-wstg+zap\"",
+                    "type": "string"
+                },
+                "score": {
+                    "type": "number"
+                },
+                "target_url": {
+                    "type": "string"
+                },
+                "tls_version": {
+                    "type": "string"
+                },
+                "waf_blocked_count": {
+                    "type": "integer"
+                },
+                "waf_probes_run": {
+                    "type": "integer"
+                },
+                "warning_checks": {
+                    "type": "integer"
+                },
+                "zap_output": {
+                    "type": "string"
+                }
+            }
+        },
+        "security.OWASPDomain": {
+            "type": "string",
+            "enum": [
+                "TOP10_WEB",
+                "API_TOP10",
+                "ASVS_L2",
+                "DOCKER_TOP10",
+                "LLM_TOP10"
+            ],
+            "x-enum-varnames": [
+                "OWASPDomainTop10Web",
+                "OWASPDomainAPITop10",
+                "OWASPDomainASVS",
+                "OWASPDomainDockerTop10",
+                "OWASPDomainLLMTop10"
+            ]
+        },
+        "security.OWASPRemediationResult": {
+            "type": "object",
+            "properties": {
+                "actions_taken": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "after_score": {
+                    "type": "number"
+                },
+                "before_score": {
+                    "type": "number"
+                },
+                "control_id": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "success": {
+                    "type": "boolean"
+                },
+                "updated_report": {
+                    "$ref": "#/definitions/security.OWASPSummary"
+                }
+            }
+        },
+        "security.OWASPSummary": {
+            "type": "object",
+            "properties": {
+                "api_top10_score": {
+                    "type": "number"
+                },
+                "asvs_score": {
+                    "type": "number"
+                },
+                "compliant_count": {
+                    "type": "integer"
+                },
+                "controls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/security.OWASPControl"
+                    }
+                },
+                "docker_top10_score": {
+                    "type": "number"
+                },
+                "evaluated_at": {
+                    "type": "string"
+                },
+                "exposed_ai_ports": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "grade": {
+                    "description": "A+, A, B, C, D, F",
+                    "type": "string"
+                },
+                "llm_top10_score": {
+                    "type": "number"
+                },
+                "non_compliant_count": {
+                    "type": "integer"
+                },
+                "overall_score": {
+                    "type": "number"
+                },
+                "partial_count": {
+                    "type": "integer"
+                },
+                "standard_version": {
+                    "type": "string"
+                },
+                "top10_web_score": {
+                    "type": "number"
+                },
+                "total_controls": {
+                    "type": "integer"
+                }
+            }
         }
     }
 }`

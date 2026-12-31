@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Versión histórica:** Existe una edición actualizada de este manual para **Gubernator `v5.9`** en **[`manual-gubernator-v5.9.md`](manual-gubernator-v5.9.md)** (incluye Motor Compose Unificado, *Storage Affinity*, Zero-Downtime Rollouts & GitOps, Unikernels, OpenBao Vault y Suite de Cumplimiento de 8 estándares).
+
 # 🏛️ Manual Oficial de Uso y Operación — Gubernator (`gbnt`) `v3.2.6`
 
 [![GitHub Release](https://img.shields.io/github/v/release/gubernator-org/gubernator?style=flat-square)](https://github.com/gubernator-org/gubernator/releases)

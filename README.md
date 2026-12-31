@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/github/license/gubernator-org/gubernator?style=flat-square)](https://github.com/gubernator-org/gubernator/blob/main/LICENSE)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/gubernator-org/gubernator/test.yml?branch=main&style=flat-square)](https://github.com/gubernator-org/gubernator/actions/workflows/test.yml)
 [![Documentation](https://img.shields.io/badge/docs-MkDocs-blue?style=flat-square)](https://gubernator-org.github.io/gubernator/)
-[![Manual ES](https://img.shields.io/badge/manual-Espa%C3%B1ol%20(v3.2.6)-orange?style=flat-square)](manual-gubernator-v3.2.6.md)
+[![Manual ES](https://img.shields.io/badge/manual-Espa%C3%B1ol%20(v5.9)-orange?style=flat-square)](manual-gubernator-v5.9.md)
 [![GitHub issues](https://img.shields.io/github/issues/gubernator-org/gubernator?style=flat-square)](https://github.com/gubernator-org/gubernator/issues)
 [![GitHub pull requests](https://img.shields.io/github/issues-pr/gubernator-org/gubernator?style=flat-square)](https://github.com/gubernator-org/gubernator/pulls)
 [![GitHub stars](https://img.shields.io/github/stars/gubernator-org/gubernator?style=flat-square)](https://github.com/gubernator-org/gubernator/stargazers)
@@ -35,10 +35,12 @@ Gubernator operates using a single, portable binary (`gbnt`) that can run as eit
 * **State:** Powered by SQLite and GORM.
 * **Container Engine:** Direct communication with the Docker Engine.
 * **Web Dashboard:** Flutter Web with Material Design 3 (embedded into the Go binary).
-* **Enterprise Security & RBAC:** Multi-Server Active Directory / OpenLDAP authentication with LDAPS/StartTLS, JWT HMAC-SHA256 sessions, emergency local admin, and dynamic 3-tier RBAC (`admin`, `operator`, `readonly`) (see [docs/auth-rbac.md](docs/auth-rbac.md)).
-* **Compliance & Regulatory Suite (NIS 2, CIS Docker & Spanish ENS):** Native continuous compliance and technical audit engines for **CIS Docker Benchmark v1.6.0** (all 6 sections, Level 1 & Level 2 profiles, Posture Grade A–D; see [docs/cis-docker.md](docs/cis-docker.md)), **European NIS 2 Directive (EU 2022/2555)** (10 mandatory Article 21 risk-management controls, Essential vs. Important entity readiness scores; see [docs/nis2.md](docs/nis2.md)), and **Esquema Nacional de Seguridad (ENS RD 311/2022)** with 100% ALTO certification, tamper-evident SHA-256 chained forensic logging, mandatory TOTP MFA, real-time SIEM event forwarding, and AES-256-GCM encrypted backup schedules (see [docs/ens.md](docs/ens.md)).
+* **Unified Compose Engine (`v5.9`):** Shared `internal/compose` parser guaranteeing full parity across CLI, Compose Studio, and Rollouts (`healthcheck`, `dns`, `cpus`, `mem_limit`, `deploy.resources`), applying 17 additional container runtime options (`entrypoint`, `user`, `working_dir`, `hostname`, `cap_drop`, `security_opt` `no-new-privileges`, `extra_hosts`, `tmpfs`, `shm_size`, `init`, `read_only`, `tty`, `stdin_open`, `stop_signal`, `stop_grace_period`, `ulimits`, `sysctls`) with exact POSIX command quoting, reporting ignored keys, and blocking host-access options with warnings (see [docs/compose.md](docs/compose.md)).
+* **Zero-Downtime Rollouts, GitOps & Unikernels:** Blue-Green, Rolling, and inode-safe `inplace` Hot Sync GitOps updates, revision rollback/rollforward, and dual-runtime Docker + KraftKit unikernel hybrid stacks (see [docs/unikernel.md](docs/unikernel.md)).
+* **Enterprise Security, Secrets & RBAC:** Multi-Server Active Directory / OpenLDAP authentication with LDAPS/StartTLS, JWT HMAC-SHA256 sessions, emergency local admin, and dynamic 3-tier RBAC (`admin`, `operator`, `readonly`) (see [docs/auth-rbac.md](docs/auth-rbac.md)), plus **The Praetorian Guard & OpenBao Vault** (AES-256-GCM encrypted secrets, optional OpenBao KV v2 module, and `409 Conflict` cross-scope name collision protection; see [docs/secrets-vault.md](docs/secrets-vault.md)).
+* **8-Standard Compliance & Regulatory Suite:** Continuous auditing for **Spanish ENS (RD 311/2022, 100% ALTO)**, **European NIS 2 Directive (EU 2022/2555)**, **CIS Docker Benchmark v1.6.0**, **ISO/IEC 27001:2022**, **EU DORA (Reg. 2022/2554)**, **OWASP Top 10 & Docker Top 10** (with root-safe Compose Auto-Hardening skipping `user: "10001:10001"` / `cap_drop: [ALL]` on official root-entrypoint images like `postgres`/`nginx`), **PCI-DSS v4.0**, and **SOC 2 Type II** (see [docs/compliance.md](docs/compliance.md)).
 * **Image Security, SBOM & Cosign Signing:** Automated CVE vulnerability scanning, CycloneDX & SPDX Software Bill of Materials, Cosign ECDSA cryptographic image signing, and Gatekeeper pre-deployment admission control (see [SPEC-image-security.md](SPEC-image-security.md) and [docs/image-security.md](docs/image-security.md)).
-* **Persistent Storage & Point-in-Time Backups:** Shared volume mobility across hosts (`/var/contenedores`), zero-downtime database freeze (`docker pause`), compressed `.tar.gz` backups with SHA-256 integrity, and cron retention policies (see [SPEC-storage-backups.md](SPEC-storage-backups.md) and [docs/storage-backups.md](docs/storage-backups.md)).
+* **Persistent Storage, Storage Affinity (Phase 18) & Point-in-Time Backups:** Shared volume mobility across hosts (`/var/contenedores`), **Storage Affinity** (`gbnt.storage.affinity: preferred | required | none`) keeping stateful services on the Centurion holding their local data, zero-downtime database freeze (`docker pause`), compressed `.tar.gz` backups with SHA-256 integrity, and cron retention policies (see [SPEC-storage-backups.md](SPEC-storage-backups.md) and [docs/storage-backups.md](docs/storage-backups.md)).
 * **SLO Engine & Error Budget Tracking:** Sloth-powered Google SRE multi-window multi-burn-rate alerting, Prometheus recording rules, and real-time Error Budget monitoring (see [docs/slo.md](docs/slo.md) and [docs/example-slo.md](docs/example-slo.md)).
 * **eBPF Live Hub, Animated Vector Mesh & Jaeger Tracing:** Non-invasive L4/L7 packet tracing, socket correlation, interactive 2D draggable service mesh canvas with directional Bézier curves, animated travelling data particles, and 1-click deep correlation with Jaeger Distributed Tracing (see [docs/ebpf.md](docs/ebpf.md)).
 * **Declarative Autoscaling & GPU/CPU Hardware Affinity:** Automatic horizontal container scaling driven by Compose labels (`gbnt.autoscaling.*`) on GPU (NVIDIA DCGM/SMI) and CPU metrics, strictly enforcing GPU hardware affinity and single-host vs. multi-host containment (see [docs/autoscaling.md](docs/autoscaling.md)).
@@ -560,6 +562,12 @@ docker run -d \
 * `gbnt service scale [service_id]=[replicas]` - Scale a service up/down.
 * `gbnt service rm [service_id]` - Delete a service.
 
+**Praetorian Secrets & OpenBao Vault**
+* `gbnt secret enable` / `gbnt secret disable` / `gbnt secret status` - Manage the optional OpenBao KV v2 module on `gbnt-net`.
+* `gbnt secret ls [--scope <name>]` - List encrypted secrets metadata across all scopes (or one stack).
+* `gbnt secret set <name> <value> [--scope <name>]` - Create or rotate a secret (preserves scope when omitted; rejects cross-scope name collisions with `409 Conflict`).
+* `gbnt secret rm <id-or-name>` - Delete a secret from SQLite and OpenBao.
+
 **SRE Monitor (Observability)**
 * `gbnt monitor init` - Deploy the full SRE stack (Prometheus, Grafana, Loki, cAdvisor, Promtail, Node Exporter, Jaeger).
 * `gbnt monitor status` - Show status of monitoring containers.
@@ -638,4 +646,4 @@ Gubernator enforces continuous Go code quality, vulnerability auditing, and docu
 | **Static Analysis & Ineffectual Assignments** | `go vet ./... && go run github.com/gordonklaus/ineffassign@latest ./...` | Detects suspicious constructs, concurrency locks, and unused variable assignments on every commit. |
 | **Go Vulnerability Scanner** | `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` | Audits source call stacks against the official Go Vulnerability Database. |
 
-> 📘 **Manual Oficial en Español (con capturas reales en vivo de clúster de 2 nodos):** Consulta **[`manual-gubernator-v3.2.6.md`](manual-gubernator-v3.2.6.md)**.
+> 📘 **Manual Oficial en Español (`v5.9`, con capturas reales en vivo de clúster de 2 nodos):** Consulta **[`manual-gubernator-v5.9.md`](manual-gubernator-v5.9.md)** (el manual histórico `v3.2.6` sigue disponible en [`manual-gubernator-v3.2.6.md`](manual-gubernator-v3.2.6.md)).

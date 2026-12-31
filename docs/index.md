@@ -16,8 +16,13 @@ Themed around the **Roman Empire**, Gubernator manages containers across a fleet
 | **Built-in executor** | Passes `ports`, `environment`, `volumes`, and `command` to Docker |
 | **Flutter Web UI** | Live Material Design 3 dashboard with compose editor, clickable port links, dark/light themes, and user settings |
 | **Universal Worker Onboarding** | 3-tab onboarding suite (`AddNodeDialog`): Quick Join (1-liner), Remote SSH Provision with multi-auth & Live Terminal Console, and Cloud-Init YAML |
-| **Enterprise AD / LDAP & RBAC** | Single Sign-On with Active Directory, OpenLDAP, JWT HMAC-SHA256 sessions, and 3-tier RBAC (`admin`, `operator`, `readonly`) |
-| **Compliance & Hardening Suite** | Continuous automated auditing for **CIS Docker Benchmark v1.6.0**, **ISO/IEC 27001:2022**, **European NIS 2 Directive**, and **Spanish ENS (100% ALTO)** |
+| **Unified Compose Engine (v5.9)** | Applies 17 additional service options (`entrypoint`, `user`, `working_dir`, `hostname`, `cap_drop`, `no-new-privileges`, `extra_hosts`, `tmpfs`, `shm_size`, `init`, `read_only`, `tty`, `stdin_open`, `stop_signal`, `stop_grace_period`, `ulimits`, `sysctls`), enforces CLI/Dashboard/Rollout parity (`healthcheck`, `dns`, `cpus`, `mem_limit`, `deploy.resources`), reports ignored keys, and keeps host-access keys blocked |
+| **Storage Affinity (Phase 18)** | Keeps stateful services with host-local volumes on the Centurion holding their data (`gbnt.storage.affinity: preferred \| required \| none`) via persistent `data_placements` tracking |
+| **Zero-Downtime Rollouts & GitOps** | Blue-Green, Rolling, and Hot Sync (`inplace`) updates with inode preservation, revision rollback/rollforward skipping `failed`/`preview`, and synced service definitions |
+| **Unikernels & Hybrid Stacks** | Dual-runtime orchestration combining Docker containers and KraftKit unikernels in the same Compose stack |
+| **Praetorian Secrets & OpenBao Vault** | AES-256-GCM secret store + optional OpenBao KV v2 module (`gbnt secret enable`), scope-preserving rotation, and `409 Conflict` cross-scope name collision protection |
+| **Enterprise AD / LDAP & RBAC** | Single Sign-On with Active Directory, OpenLDAP, JWT HMAC-SHA256 sessions, TOTP MFA, and 3-tier RBAC (`admin`, `operator`, `readonly`) |
+| **8-Standard Compliance Suite** | Continuous auditing for **ENS (100% ALTO)**, **NIS 2**, **CIS Docker v1.6.0**, **ISO/IEC 27001:2022**, **EU DORA**, **OWASP Top 10** (with root-safe Compose Auto-Hardening), **PCI-DSS v4.0**, and **SOC 2 Type II** |
 | **Image Security & Gatekeeper** | Automated CVE scanning, CycloneDX/SPDX SBOMs, Cosign digital signatures, and pre-deployment admission control |
 | **Autoscaling & GPU Affinity** | Declarative horizontal autoscaling on GPU (NVIDIA DCGM) & CPU metrics with hardware affinity and single-host vs multi-host containment |
 | **Ingress + DNS** | Auto-configures CoreDNS and Caddy as containers start |

@@ -68,6 +68,7 @@ nav:
     - European NIS 2 Directive: nis2.md
     - Esquema Nacional de Seguridad (ENS): ens.md
     - Active Directory, LDAP & RBAC: auth-rbac.md
+    - Secrets & OpenBao Vault: secrets-vault.md
     - Image Security, SBOM & Gatekeeper: image-security.md
     - Caddy WAF & Threat Shield: caddy-waf.md
   - Reference:

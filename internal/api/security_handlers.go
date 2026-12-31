@@ -560,7 +560,7 @@ func SecurityDORAStatusHandler(c *gin.Context) {
 // @Summary      Export DORA operational resilience audit report
 // @Description  Generates official technical compliance report for financial supervisory authorities in Markdown or JSON
 // @Tags         Security
-// @Produce      markdown,json
+// @Produce      text/markdown,json
 // @Param        format  query     string  false  "Report format (markdown, json)"  default(markdown)
 // @Success      200     {string}  string
 // @Router       /v1/security/dora/report [get]

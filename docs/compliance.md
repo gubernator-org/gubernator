@@ -6,7 +6,7 @@ Gubernator features a comprehensive, multi-standard security and compliance engi
 
 ## 🏛 1. Unified Compliance Matrix
 
-Gubernator evaluates the cluster against five tier-1 regulatory, resilience, and hardening frameworks:
+Gubernator evaluates the cluster continuously against **eight** regulatory, resilience, and hardening frameworks:
 
 | Standard / Framework | Scope & Jurisdictional Authority | Evaluation Method in Gubernator | Current Cluster Status |
 | :--- | :--- | :--- | :---: |
@@ -15,6 +15,9 @@ Gubernator evaluates the cluster against five tier-1 regulatory, resilience, and
 | **ISO/IEC 27001:2022 (Annex A)** | International Information Security Management System (ISMS) standard | 24 controls across Theme A.5 (Organizational) and Theme A.8 (Technological) | **Posture Grade `A` (92.4%)** |
 | **European NIS 2 Directive (EU 2022/2555)** | European Union critical entities cybersecurity regulation | 10 mandatory risk-management controls under Article 21(2) | **Readiness `HIGH` (92.5%)** |
 | **Esquema Nacional de Seguridad (ENS RD 311/2022)** | National Security Scheme of Spain & CCN-STIC regulations | 11 operational and protection measures under Annex II (CCN-STIC 823/824) | **100% ALTO Certified** |
+| **OWASP Top 10 & Docker Top 10 (D01–D10)** | Web/API & container manifest security posture + 1-click Auto-Remediation | Automated cluster & Compose YAML linting, Caddy WAF enforcement, and safe auto-hardening | **Built-in + Auto-Hardening** |
+| **PCI-DSS v4.0** | Payment Card Industry Data Security Standard | Built-in controls covering encryption, RBAC, MFA, audit trail integrity, and segmentation | **Built-in** |
+| **SOC 2 Type II** | Trust Services Criteria (Security, Availability, Confidentiality) | Built-in continuous controls covering access management, monitoring, backups, and change tracking | **Built-in** |
 
 ---
 
@@ -47,10 +50,19 @@ Mandatory risk management obligations for Essential Entities (EE) and Important 
 ### 🇪🇸 [Esquema Nacional de Seguridad (ENS RD 311/2022)](ens.md)
 Mandatory security standard for Spanish public administration and private technology contractors.
 * **100% ALTO Certification:** Complete compliance across BÁSICO, MEDIO, and ALTO tiers.
-* **Immutable Forensic Logging:** Tamper-evident SHA-256 cryptographic hash chain (`prev_hash` $\to$ `hash`) with non-repudiation verification.
+* **Immutable Forensic Logging:** Tamper-evident SHA-256 cryptographic hash chain (`prev_hash` $\to$ `hash`, verified in SQLite `rowid` insertion order with normalized fields) with non-repudiation verification.
 * **Real-time SIEM Forwarding:** Event streaming via Syslog RFC 5424, CEF, and JSON over UDP, TCP, and TLS.
 * **Encrypted Backups in Repose:** Streaming AES-256-GCM + PBKDF2 authenticated archives.
 * **Mandatory MFA / TOTP:** Enforced multi-factor authentication (RFC 6238) for privileged accounts (`admin`, `operator`).
+
+### 🛡️ OWASP Security Suite & Safe Compose Auto-Hardening (`v5.9.0+`)
+Audits both cluster configuration and `docker-compose.yml` manifests against OWASP Top 10 and Docker Top 10 (D01–D10), with 1-click safe remediation:
+* **Runtime Enforcement:** Starting in `v5.9.0`, Compose options such as `user`, `cap_drop`, and `security_opt: ["no-new-privileges:true"]` are enforced on `docker run` across Manager and Worker nodes.
+* **Root-Dependent Image Compatibility Guard:** `HardenComposeOWASP` detects known official images whose default entrypoint requires `root`/`CHOWN` (e.g., `postgres`, `postgis`, `timescaledb`, `mysql`, `mariadb`, `mongo`, `percona`, `nginx`, `httpd`, `apache`, `openresty`, `haproxy`, `redis`, `valkey`, `rabbitmq`, `elasticsearch`, `opensearch`, `cassandra`). For those services it skips forcing `user: "10001:10001"` and `cap_drop: [ALL]` and returns explicit `warnings`, while still applying `no-new-privileges:true`, CPU/memory limits, secret externalization, and `127.0.0.1` binding for sensitive DB ports.
+* **Unprivileged & Custom Images:** Images such as `nginxinc/nginx-unprivileged`, `bitnami/*`, `chainguard/*`, and custom app images receive the full hardened profile automatically.
+
+### 💳 PCI-DSS v4.0 & 📋 SOC 2 Type II
+Built-in continuous technical evaluations mapped to Gubernator's audit hash chain, MFA enforcement, RBAC, encryption-at-rest (`The Praetorian Guard` & OpenBao Vault), backup verification, and network/WAF controls.
 
 ---
 
@@ -58,7 +70,7 @@ Mandatory security standard for Spanish public administration and private techno
 
 Located in the Flutter Web Dashboard under **Security & Directory** ➔ **Compliance & Regulatory Suite**:
 
-* **5-Way Standard Selector:** Instantly toggle between **🇪🇺 NIS 2**, **🔒 CIS Docker Benchmark**, **🇪🇸 Spanish ENS**, **🌐 ISO/IEC 27001:2022**, and **🏛️ EU DORA (Reg. 2022/2554)**.
+* **8-Way Standard Selector:** Instantly toggle between **🇪🇸 Spanish ENS**, **🇪🇺 NIS 2**, **🔒 CIS Docker Benchmark**, **🌐 ISO/IEC 27001:2022**, **🏛️ EU DORA (Reg. 2022/2554)**, **🛡️ OWASP (Top 10 + Auto-Hardening)**, **💳 PCI-DSS v4.0**, and **📋 SOC 2 Type II**.
 * **Executive KPI Banners:** Live Posture Grades, overall compliance percentages, and tier breakdowns.
 * **Drill-Down Filtering:** Filter controls by section, theme, domain, profile level, or actionable issues.
 * **Remediation & Audit Modals:** Inspect discovered technical evidence, step-by-step verification commands, and copyable remediation snippets.
