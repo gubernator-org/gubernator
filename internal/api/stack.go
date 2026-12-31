@@ -1284,6 +1284,8 @@ func DeployStackWithRuntimeOptions(stackName string, composeRawInput string, tar
 		if sn, ov, serr := gitsync.SyncServiceGitVolumes(stack.Name, initialRevNum, gitSpecs, nil, nodes); serr == nil {
 			gitSnaps = sn
 			gitVolOverrides = ov
+		} else {
+			slog.Error("git volume sync failed, deploying without updated content", "stack", stack.Name, "err", serr)
 		}
 	}
 
