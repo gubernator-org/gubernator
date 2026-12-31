@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -83,19 +87,57 @@ var serviceScaleCmd = &cobra.Command{
 	Short: "Scale one or multiple replicated services",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		// Parse service=replicas
-		var serviceID string
-		var replicas int
-		_, _ = fmt.Sscanf(args[0], "%s=%d", &serviceID, &replicas)
-
-		payload := fmt.Sprintf(`{"replicas":%d}`, replicas)
-		resp, err := DoAPIRequest("POST", "/v1/service/"+serviceID+"/scale", bytes.NewBufferString(payload))
-		if err == nil && resp.StatusCode == 200 {
-			fmt.Printf("Service %s scaled to %d\n", serviceID, replicas)
-		} else {
-			fmt.Printf("Failed to scale service\n")
+		serviceID, replicas, err := parseScaleArg(args[0])
+		if err == nil {
+			err = scaleService(serviceID, replicas)
 		}
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "Failed to scale service: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Service %s scaled to %d\n", serviceID, replicas)
 	},
+}
+
+// parseScaleArg splits a "service_id=replicas" argument.
+func parseScaleArg(arg string) (string, int, error) {
+	i := strings.LastIndex(arg, "=")
+	if i < 0 {
+		return "", 0, fmt.Errorf("invalid argument %q: expected service_id=replicas", arg)
+	}
+	id, count := arg[:i], arg[i+1:]
+	if id == "" {
+		return "", 0, fmt.Errorf("invalid argument %q: missing service ID", arg)
+	}
+	replicas, err := strconv.Atoi(count)
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid replicas %q: must be an integer", count)
+	}
+	if replicas < 1 {
+		return "", 0, fmt.Errorf("invalid replicas %d: must be at least 1", replicas)
+	}
+	return id, replicas, nil
+}
+
+func scaleService(serviceID string, replicas int) error {
+	payload := fmt.Sprintf(`{"replicas":%d}`, replicas)
+	resp, err := DoAPIRequest("POST", "/v1/service/"+serviceID+"/scale", bytes.NewBufferString(payload))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	var apiErr struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) != nil || apiErr.Error == "" {
+		apiErr.Error = strings.TrimSpace(string(body))
+	}
+	return fmt.Errorf("API error (%d): %s", resp.StatusCode, apiErr.Error)
 }
 
 // Basic create stub
